@@ -44,6 +44,14 @@ public sealed interface Event {
     /** The final deal is public, cash included (spec §5.4). */
     record TradeCompleted(PlayerId trader, PlayerId partner, Terms terms) implements Event { }
 
+    record TurnForfeited(PlayerId player) implements Event { }
+
+    record TurnSkipped(PlayerId player) implements Event { }
+
+    record PlayerRemoved(PlayerId player) implements Event { }
+
+    record HostChanged(PlayerId host) implements Event { }
+
     /** {@code creditor} is null when the debt was owed to the bank. */
     record Bankrupt(PlayerId debtor, PlayerId creditor) implements Event { }
 

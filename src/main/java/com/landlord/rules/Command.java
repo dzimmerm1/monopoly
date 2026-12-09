@@ -46,4 +46,13 @@ public sealed interface Command {
 
     /** New terms, still written from the original trader's side. */
     record CounterTrade(Terms terms) implements Command { }
+
+    /** Host only: pass the current player's turn without counting a forfeit. */
+    record SkipTurn() implements Command { }
+
+    /** Host only, never the host themselves. */
+    record RemovePlayer(PlayerId player) implements Command { }
+
+    /** Host only: end now and rank everyone by liquidation value. */
+    record EndGameEarly() implements Command { }
 }

@@ -119,6 +119,9 @@ public final class Game {
                 out.add(new Event.TradeDeclined(who.id(), false));
             }
             case Command.CounterTrade c -> counterTrade(who, c.terms(), now);
+            case Command.SkipTurn s -> hostSkip(who, now);
+            case Command.RemovePlayer r -> hostRemove(who, r.player(), now);
+            case Command.EndGameEarly e -> endEarly(who);
         }
         afterAccepted(who, now);
         return new Outcome(out);
@@ -139,6 +142,9 @@ public final class Game {
             }
             if (phase != Phase.GAME_OVER) {
                 expireMortgageDecisions(now);
+            }
+            if (phase != Phase.GAME_OVER && !timerPaused() && now.isAfter(turnDeadline)) {
+                passTurnFor(true, now);
             }
         }
         return new Outcome(out);
@@ -165,19 +171,7 @@ public final class Game {
         eliminated.add(debtor.id());
         out.add(new Event.Bankrupt(debtor.id(), creditorId));
 
-        // Debts the bankrupt player owed go with them; debts owed to them go to the bank.
-        queuedDebts.removeIf(q -> q.debtor().equals(debtor.id()));
-        List<Debt> kept = queuedDebts.stream()
-                .map(q -> debtor.id().equals(q.creditor()) ? q.withCreditor(null) : q).toList();
-        queuedDebts.clear();
-        queuedDebts.addAll(kept);
-        if (rentWindow != null && (rentWindow.owner().equals(debtor.id()) || rentWindow.lander().equals(debtor.id()))) {
-            rentWindow = null;
-        }
-        if (trade != null && (trade.trader().equals(debtor.id()) || trade.partner().equals(debtor.id()))) {
-            closeTrade(now);
-        }
-        closeDebt(now);
+        clearOpenBusiness(debtor.id(), now);
 
         boolean wasCurrent = debtor == current();
         if (wasCurrent && activeCount() > 1) {
@@ -212,17 +206,146 @@ public final class Game {
                 transferDeed(space, creditorId, now);
             }
         } else {
-            for (DeckType card : List.copyOf(debtor.jailCards())) {
-                returnJailCard(debtor, card);
-            }
-            debtor.setCash(0);
-            for (Integer space : spaces) {
-                deeds.remove(space);
-            }
+            returnAssetsToBank(debtor, now);
         }
         if (activeCount() <= 1) {
             endWithLastStanding();
         }
+    }
+
+    /**
+     * Ends everything a departing player is part of: their debts are written off, debts owed to them go
+     * to the bank, and a trade or rent window involving them closes.
+     */
+    private void clearOpenBusiness(PlayerId gone, Instant now) {
+        queuedDebts.removeIf(q -> q.debtor().equals(gone));
+        List<Debt> kept = queuedDebts.stream()
+                .map(q -> gone.equals(q.creditor()) ? q.withCreditor(null) : q).toList();
+        queuedDebts.clear();
+        queuedDebts.addAll(kept);
+        if (rentWindow != null && (rentWindow.owner().equals(gone) || rentWindow.lander().equals(gone))) {
+            rentWindow = null;
+        }
+        if (trade != null && (trade.trader().equals(gone) || trade.partner().equals(gone))) {
+            closeTrade(now);
+        }
+        if (debt != null) {
+            if (debt.debtor().equals(gone)) {
+                closeDebt(now);
+            } else if (gone.equals(debt.creditor())) {
+                debt = debt.withCreditor(null);
+            }
+        }
+    }
+
+    /** Buildings to the bank's supply, deeds unowned and unmortgaged, jail cards to their decks, cash gone (spec §7.3, §7.5). */
+    private void returnAssetsToBank(Player p, Instant now) {
+        List<Integer> spaces = deeds.entrySet().stream()
+                .filter(e -> e.getValue().owner().equals(p.id()))
+                .map(Map.Entry::getKey).sorted().toList();
+        for (Integer space : spaces) {
+            Deed deed = deeds.get(space);
+            if (deed.hasHotel()) {
+                bankHotels++;
+            } else {
+                bankHouses += deed.buildings();
+            }
+            dropMortgageDecision(space, now);
+            deeds.remove(space);
+        }
+        for (DeckType card : List.copyOf(p.jailCards())) {
+            returnJailCard(p, card);
+        }
+        p.setCash(0);
+    }
+
+    // ------------------------------------------------------------------ timers, forfeits and host actions (spec §4.5, §5.7, §7.5)
+
+    /** A forfeit (counted) or a host skip (not counted): the turn passes as if the player had ended it. */
+    private void passTurnFor(boolean counted, Instant now) {
+        Player cur = current();
+        if (phase == Phase.AWAITING_BUY) {
+            out.add(new Event.Passed(cur.id(), cur.position()));
+            phase = Phase.AWAITING_END;
+        }
+        pendingDouble = false;
+        if (!counted) {
+            out.add(new Event.TurnSkipped(cur.id()));
+            advanceTurn(now);
+            return;
+        }
+        out.add(new Event.TurnForfeited(cur.id()));
+        cur.setConsecutiveForfeits(cur.consecutiveForfeits() + 1);
+        if (cur.consecutiveForfeits() >= Rules.FORFEITS_TO_REMOVE) {
+            removePlayer(cur, now);
+        } else {
+            advanceTurn(now);
+        }
+    }
+
+    private void removePlayer(Player target, Instant now) {
+        boolean wasCurrent = target == current();
+        target.setStatus(PlayerStatus.REMOVED);
+        eliminated.add(target.id());
+        clearOpenBusiness(target.id(), now);
+        returnAssetsToBank(target, now);
+        out.add(new Event.PlayerRemoved(target.id()));
+        if (target.id().equals(host)) {
+            int n = players.size();
+            int at = players.indexOf(target);
+            for (int step = 1; step < n; step++) {
+                Player next = players.get((at + step) % n);
+                if (next.isActive()) {
+                    host = next.id();
+                    out.add(new Event.HostChanged(host));
+                    break;
+                }
+            }
+        }
+        if (activeCount() <= 1) {
+            endWithLastStanding();
+        } else if (wasCurrent) {
+            advanceTurn(now);
+        }
+    }
+
+    private void requireHost(Player who) {
+        if (!who.id().equals(host)) {
+            throw new RejectedException("only the host can do that");
+        }
+    }
+
+    private void hostSkip(Player who, Instant now) {
+        requireHost(who);
+        if (timerPaused()) {
+            throw new RejectedException("wait until the open payment, trade or decision is settled");
+        }
+        passTurnFor(false, now);
+    }
+
+    private void hostRemove(Player who, PlayerId targetId, Instant now) {
+        requireHost(who);
+        Player target = player(targetId);
+        if (target == null || !target.isActive()) {
+            throw new RejectedException("that player isn't in the game");
+        }
+        if (target == who) {
+            throw new RejectedException("the host can't remove themselves");
+        }
+        removePlayer(target, now);
+    }
+
+    private void endEarly(Player who) {
+        requireHost(who);
+        List<Result> results = players.stream().filter(Player::isActive)
+                .map(p -> new Result(p.id(), liquidationValue(p.id())))
+                .sorted(java.util.Comparator.comparingInt(Result::liquidationValue).reversed())
+                .toList();
+        endGame(results);
+    }
+
+    public static int liquidationValue(Game g, PlayerId p) {
+        return g.liquidationValue(p);
     }
 
     private void dropMortgageDecision(int space, Instant now) {
@@ -276,6 +399,7 @@ public final class Game {
     }
 
     private void afterAccepted(Player who, Instant now) {
+        who.setConsecutiveForfeits(0);
         if (debt != null && debt.debtor().equals(who.id())) {
             debt = debt.withDeadline(now.plusSeconds(Rules.DEBT_SECONDS));
         }
@@ -815,7 +939,7 @@ public final class Game {
         }
         phaseBeforeTrade = phase;
         phase = Phase.TRADE_OPEN;
-        trade = new TradeOffer(who.id(), partnerId, terms, partnerId, now.plusSeconds(Rules.DECISION_SECONDS));
+        trade = new TradeOffer(who.id(), partnerId, terms, partnerId, now.plusSeconds(Rules.TRADE_SECONDS));
         out.add(new Event.TradeOpened(who.id(), partnerId));
     }
 
@@ -829,7 +953,7 @@ public final class Game {
             throw new RejectedException("not enough cash");
         }
         PlayerId next = who == trader ? trade.partner() : trade.trader();
-        trade = new TradeOffer(trade.trader(), trade.partner(), terms, next, now.plusSeconds(Rules.DECISION_SECONDS));
+        trade = new TradeOffer(trade.trader(), trade.partner(), terms, next, now.plusSeconds(Rules.TRADE_SECONDS));
         out.add(new Event.TradeCountered(who.id()));
     }
 
@@ -1176,6 +1300,8 @@ public final class Game {
     void testSetBankHouses(int n) { bankHouses = n; }
 
     void testSetBankHotels(int n) { bankHotels = n; }
+
+    void testSetHost(PlayerId id) { host = id; }
 
     void testOpenDebt(PlayerId debtor, PlayerId creditor, int amount, Instant now) {
         openDebt(new Debt(debtor, creditor, amount, "test", now.plusSeconds(Rules.DEBT_SECONDS), 0));
