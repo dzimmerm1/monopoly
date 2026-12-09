@@ -1,0 +1,37 @@
+{
+  "cards": [
+    {"deck": "MARKET_DAY", "number": 1, "text": "First in line at Central Market. Advance to Start and collect $200.", "action": {"type": "MOVE_TO", "target": "Start"}},
+    {"deck": "MARKET_DAY", "number": 2, "text": "You're taking the family for pretzels. Advance to Lititz.", "action": {"type": "MOVE_TO", "target": "Lititz"}},
+    {"deck": "MARKET_DAY", "number": 3, "text": "Fair season! Advance to Ephrata. If you pass Start, collect $200.", "action": {"type": "MOVE_TO", "target": "Ephrata"}},
+    {"deck": "MARKET_DAY", "number": 4, "text": "Antique hunting along the river. Advance to Columbia. If you pass Start, collect $200.", "action": {"type": "MOVE_TO", "target": "Columbia"}},
+    {"deck": "MARKET_DAY", "number": 5, "text": "Sunday drive through farm country. Advance to Bird-in-Hand. If you pass Start, collect $200.", "action": {"type": "MOVE_TO", "target": "Bird-in-Hand"}},
+    {"deck": "MARKET_DAY", "number": 6, "text": "Heading out of town. Advance to the nearest route.", "action": {"type": "MOVE_TO_NEAREST", "spaceType": "ROUTE"}},
+    {"deck": "MARKET_DAY", "number": 7, "text": "The power flickers during a thunderstorm. Advance to the nearest utility.", "action": {"type": "MOVE_TO_NEAREST", "spaceType": "UTILITY"}},
+    {"deck": "MARKET_DAY", "number": 8, "text": "Stuck behind a horse and buggy on Route 30. Go back 3 spaces.", "action": {"type": "MOVE_BY", "steps": -3}},
+    {"deck": "MARKET_DAY", "number": 9, "text": "Caught tipping cows in Manheim. Go directly to Jail. Do not pass Start, do not collect $200.", "action": {"type": "GO_TO_JAIL"}},
+    {"deck": "MARKET_DAY", "number": 10, "text": "A neighbor vouches for you at the barn raising. Get out of Jail free. Keep this card until needed or traded.", "action": {"type": "JAIL_FREE"}},
+    {"deck": "MARKET_DAY", "number": 11, "text": "Your handmade quilt sells at the fire company mud sale. Collect $100.", "action": {"type": "COLLECT", "amount": 100}},
+    {"deck": "MARKET_DAY", "number": 12, "text": "Your whoopie pie stand has a record Saturday. Collect $150.", "action": {"type": "COLLECT", "amount": 150}},
+    {"deck": "MARKET_DAY", "number": 13, "text": "Parking ticket on Queen Street. Pay $15.", "action": {"type": "PAY", "amount": 15}},
+    {"deck": "MARKET_DAY", "number": 14, "text": "You volunteered to run the fire company carnival. Pay each player $25 for their help.", "action": {"type": "PAY_EACH_PLAYER", "amount": 25}},
+    {"deck": "MARKET_DAY", "number": 15, "text": "A windstorm tears through your barns. Pay $25 for each house and $100 for each hotel.", "action": {"type": "REPAIRS", "perHouse": 25, "perHotel": 100}},
+    {"deck": "MARKET_DAY", "number": 16, "text": "Shortcut to the outlets. Advance to Route 222. If you pass Start, collect $200.", "action": {"type": "MOVE_TO", "target": "Route 222"}},
+
+    {"deck": "TOWN_HALL", "number": 1, "text": "Township paperwork finally approved. Advance to Start and collect $200.", "action": {"type": "MOVE_TO", "target": "Start"}},
+    {"deck": "TOWN_HALL", "number": 2, "text": "County reassessment goes your way. Collect $200.", "action": {"type": "COLLECT", "amount": 200}},
+    {"deck": "TOWN_HALL", "number": 3, "text": "Your tomatoes take first prize at the farm show. Collect $100.", "action": {"type": "COLLECT", "amount": 100}},
+    {"deck": "TOWN_HALL", "number": 4, "text": "Your barn insurance finally pays out. Collect $100.", "action": {"type": "COLLECT", "amount": 100}},
+    {"deck": "TOWN_HALL", "number": 5, "text": "You sell your great-aunt's old buggy wheels. Collect $50.", "action": {"type": "COLLECT", "amount": 50}},
+    {"deck": "TOWN_HALL", "number": 6, "text": "You shoveled the sidewalks at the township building. Collect $25.", "action": {"type": "COLLECT", "amount": 25}},
+    {"deck": "TOWN_HALL", "number": 7, "text": "School tax refund. Collect $20.", "action": {"type": "COLLECT", "amount": 20}},
+    {"deck": "TOWN_HALL", "number": 8, "text": "Second place in the shoofly pie contest. Collect $10.", "action": {"type": "COLLECT", "amount": 10}},
+    {"deck": "TOWN_HALL", "number": 9, "text": "It's your birthday, and everyone brings a pie. Collect $10 from each player.", "action": {"type": "COLLECT_FROM_EACH_PLAYER", "amount": 10}},
+    {"deck": "TOWN_HALL", "number": 10, "text": "The township clerk is a friend of yours. Get out of Jail free. Keep this card until needed or traded.", "action": {"type": "JAIL_FREE"}},
+    {"deck": "TOWN_HALL", "number": 11, "text": "You argued with the zoning board one time too many. Go directly to Jail. Do not pass Start, do not collect $200.", "action": {"type": "GO_TO_JAIL"}},
+    {"deck": "TOWN_HALL", "number": 12, "text": "Your snow plow breaks down in January. Pay $100.", "action": {"type": "PAY", "amount": 100}},
+    {"deck": "TOWN_HALL", "number": 13, "text": "Youth ball league fees are due. Pay $50.", "action": {"type": "PAY", "amount": 50}},
+    {"deck": "TOWN_HALL", "number": 14, "text": "A trip to the doctor after the volleyball tournament. Pay $50.", "action": {"type": "PAY", "amount": 50}},
+    {"deck": "TOWN_HALL", "number": 15, "text": "Library late fees add up. Pay $20.", "action": {"type": "PAY", "amount": 20}},
+    {"deck": "TOWN_HALL", "number": 16, "text": "The township assesses road repairs. Pay $40 for each house and $115 for each hotel.", "action": {"type": "REPAIRS", "perHouse": 40, "perHotel": 115}}
+  ]
+}
