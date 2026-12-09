@@ -104,6 +104,23 @@ Only the host's screen has a **settings button** (a gear icon). It opens three o
 
 **[assumed]** The settings are available at any time, including during other players' turns, a trade, or a rent payment.
 
+### 4.6 Color theme
+- **PrimeFaces theme:** **Saga** (light) by default. **Arya** (dark) is used automatically when the phone is set to dark mode. PrimeFlex utility classes handle layout and spacing under both themes.
+- **Lancaster County accents** are set on top of the theme:
+
+| Role | Color | Used for |
+|---|---|---|
+| Primary | Barn red `#9B2F2F` | Main buttons (Roll, Buy, Pay), the current-turn outline |
+| Secondary | Field green `#4F7942` | Confirmations, the "your turn" banner |
+| Board background | Cream `#F5EFE0` | The board and card faces |
+| Ink | Dark brown `#3B2F2A` | Text on the board |
+| Warning | Harvest gold `#D9A21B` | Countdowns: the 5-second roll timer and the 30-second timers |
+
+- **Color groups:** brown, light blue, pink and orange on the first half of the board, then red, yellow, green and dark blue. The shades are tuned so every group is distinct for color-blind players. A group's name is printed on each of its cards, so color is never the only clue.
+- **Mortgaged properties:** greyed out with a diagonal stripe, on every player's board.
+- **Highlighting:** on the Trade, Mortgage and Build screens, the properties a player can tap get a harvest-gold glow while the rest of the board dims.
+- **[assumed]** In dark mode, the board keeps its cream background so the color groups read the same, and only the screens around it turn dark.
+
 ## 5. Turns
 
 ### 5.1 Turn options
