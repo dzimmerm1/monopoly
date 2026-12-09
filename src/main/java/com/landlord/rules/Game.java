@@ -47,6 +47,8 @@ public final class Game {
     private final Map<Integer, Instant> mortgageDecisions = new java.util.TreeMap<>();
     private Phase phaseBeforeDecision;
     private TradeOffer trade;
+    /** Players out of the game, in the order they left. */
+    private final List<PlayerId> eliminated = new ArrayList<>();
     private Phase phaseBeforeTrade;
 
     /** Events collected while handling the current command or tick. */
@@ -126,14 +128,151 @@ public final class Game {
     public Outcome tick(Instant now) {
         out = new ArrayList<>();
         if (phase != Phase.GAME_OVER) {
-            expireMortgageDecisions(now);
             if (trade != null && now.isAfter(trade.deadline())) {
                 PlayerId by = trade.awaiting();
                 closeTrade(now);
                 out.add(new Event.TradeDeclined(by, true));
             }
+            // A debt waits while a trade is open: the trade itself times out within 30 seconds.
+            if (debt != null && trade == null && now.isAfter(debt.deadline())) {
+                autoPay(now);
+            }
+            if (phase != Phase.GAME_OVER) {
+                expireMortgageDecisions(now);
+            }
         }
         return new Outcome(out);
+    }
+
+    // ------------------------------------------------------------------ automatic payment and bankruptcy (spec §6.7, §7)
+
+    private void autoPay(Instant now) {
+        Debt d = debt;
+        Player debtor = player(d.debtor());
+        List<String> raisedBy = Liquidator.raise(this, d.debtor(), d.amount());
+        if (debtor.cash() >= d.amount()) {
+            settleDebt(raisedBy, true, now);
+        } else {
+            goBankrupt(debtor, now);
+        }
+    }
+
+    private void goBankrupt(Player debtor, Instant now) {
+        Debt d = debt;
+        PlayerId creditorId = d.creditor() != null && player(d.creditor()).isActive() ? d.creditor() : null;
+        Player creditor = creditorId == null ? null : player(creditorId);
+        debtor.setStatus(PlayerStatus.BANKRUPT);
+        eliminated.add(debtor.id());
+        out.add(new Event.Bankrupt(debtor.id(), creditorId));
+
+        // Debts the bankrupt player owed go with them; debts owed to them go to the bank.
+        queuedDebts.removeIf(q -> q.debtor().equals(debtor.id()));
+        List<Debt> kept = queuedDebts.stream()
+                .map(q -> debtor.id().equals(q.creditor()) ? q.withCreditor(null) : q).toList();
+        queuedDebts.clear();
+        queuedDebts.addAll(kept);
+        if (rentWindow != null && (rentWindow.owner().equals(debtor.id()) || rentWindow.lander().equals(debtor.id()))) {
+            rentWindow = null;
+        }
+        if (trade != null && (trade.trader().equals(debtor.id()) || trade.partner().equals(debtor.id()))) {
+            closeTrade(now);
+        }
+        closeDebt(now);
+
+        boolean wasCurrent = debtor == current();
+        if (wasCurrent && activeCount() > 1) {
+            advanceTurn(now);
+        }
+
+        List<Integer> spaces = deeds.entrySet().stream()
+                .filter(e -> e.getValue().owner().equals(debtor.id()))
+                .map(Map.Entry::getKey).sorted().toList();
+        int buildingRefund = 0;
+        for (Integer space : spaces) {
+            Deed deed = deeds.get(space);
+            if (deed.buildings() > 0) {
+                if (deed.hasHotel()) {
+                    bankHotels++;
+                } else {
+                    bankHouses += deed.buildings();
+                }
+                buildingRefund += deed.buildings() * board.space(space).houseCost() / 2;
+                deeds.put(space, deed.withBuildings(0));
+            }
+            dropMortgageDecision(space, now);
+        }
+        if (creditor != null) {
+            creditor.addCash(debtor.cash() + buildingRefund);
+            for (DeckType card : List.copyOf(debtor.jailCards())) {
+                debtor.jailCardsMutable().remove(card);
+                creditor.jailCardsMutable().add(card);
+            }
+            debtor.setCash(0);
+            for (Integer space : spaces) {
+                transferDeed(space, creditorId, now);
+            }
+        } else {
+            for (DeckType card : List.copyOf(debtor.jailCards())) {
+                returnJailCard(debtor, card);
+            }
+            debtor.setCash(0);
+            for (Integer space : spaces) {
+                deeds.remove(space);
+            }
+        }
+        if (activeCount() <= 1) {
+            endWithLastStanding();
+        }
+    }
+
+    private void dropMortgageDecision(int space, Instant now) {
+        if (mortgageDecisions.containsKey(space)) {
+            resolveDecision(space, now);
+        }
+    }
+
+    private long activeCount() {
+        return players.stream().filter(Player::isActive).count();
+    }
+
+    /** The cash a player would have after selling every building and mortgaging every deed (spec §7.1). */
+    public int liquidationValue(PlayerId id) {
+        Player p = player(id);
+        int value = p.cash();
+        for (Map.Entry<Integer, Deed> e : deeds.entrySet()) {
+            Deed d = e.getValue();
+            if (d.owner().equals(id)) {
+                Space s = board.space(e.getKey());
+                value += d.buildings() * s.houseCost() / 2;
+                if (!d.mortgaged()) {
+                    value += s.mortgageValue();
+                }
+            }
+        }
+        return value;
+    }
+
+    private void endWithLastStanding() {
+        List<Result> results = new ArrayList<>();
+        for (Player p : players) {
+            if (p.isActive()) {
+                results.add(new Result(p.id(), liquidationValue(p.id())));
+            }
+        }
+        for (int i = eliminated.size() - 1; i >= 0; i--) {
+            results.add(new Result(eliminated.get(i), 0));
+        }
+        endGame(results);
+    }
+
+    void endGame(List<Result> results) {
+        phase = Phase.GAME_OVER;
+        trade = null;
+        debt = null;
+        queuedDebts.clear();
+        rentWindow = null;
+        mortgageDecisions.clear();
+        out.add(new Event.GameOver(results));
     }
 
     private void afterAccepted(Player who, Instant now) {
@@ -219,7 +358,7 @@ public final class Game {
         }
         doublesThisTurn = 0;
         pendingDouble = false;
-        phase = Phase.AWAITING_ROLL;
+        setPhase(Phase.AWAITING_ROLL);
         Instant startFrom = rollAllowedAt != null && rollAllowedAt.isAfter(now) ? rollAllowedAt : now;
         turnDeadline = startFrom.plusSeconds(Rules.TURN_SECONDS);
         out.add(new Event.TurnStarted(current().id()));
@@ -536,7 +675,7 @@ public final class Game {
 
     // ------------------------------------------------------------------ mortgages (spec §5.5, §6.5)
 
-    private void mortgage(Player who, int space) {
+    void mortgage(Player who, int space) {
         Deed d = deeds.get(space);
         if (d == null || !d.owner().equals(who.id())) {
             throw new RejectedException("that isn't your property");
@@ -820,7 +959,7 @@ public final class Game {
 
     private void transfer(Player from, PlayerId toOrBank, int amount) {
         from.addCash(-amount);
-        if (toOrBank != null) {
+        if (toOrBank != null && player(toOrBank).isActive()) {
             player(toOrBank).addCash(amount);
         }
     }
@@ -1037,6 +1176,10 @@ public final class Game {
     void testSetBankHouses(int n) { bankHouses = n; }
 
     void testSetBankHotels(int n) { bankHotels = n; }
+
+    void testOpenDebt(PlayerId debtor, PlayerId creditor, int amount, Instant now) {
+        openDebt(new Debt(debtor, creditor, amount, "test", now.plusSeconds(Rules.DEBT_SECONDS), 0));
+    }
 
     void testSetCurrent(PlayerId id) { currentIndex = players.indexOf(player(id)); }
 

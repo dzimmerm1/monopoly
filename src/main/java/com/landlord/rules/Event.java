@@ -44,6 +44,16 @@ public sealed interface Event {
     /** The final deal is public, cash included (spec §5.4). */
     record TradeCompleted(PlayerId trader, PlayerId partner, Terms terms) implements Event { }
 
+    /** {@code creditor} is null when the debt was owed to the bank. */
+    record Bankrupt(PlayerId debtor, PlayerId creditor) implements Event { }
+
+    /** The only event that carries money totals (spec §7.1). Highest first; the winner leads. */
+    record GameOver(java.util.List<Result> results) implements Event {
+        public GameOver {
+            results = java.util.List.copyOf(results);
+        }
+    }
+
     record RentCalled(PlayerId owner, PlayerId lander, int space, int amount) implements Event { }
 
     /** {@code creditor} is null for the bank. {@code raisedBy} lists what was sold or mortgaged automatically. */
