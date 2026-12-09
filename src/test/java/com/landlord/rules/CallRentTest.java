@@ -25,7 +25,7 @@ class CallRentTest {
     @Test
     void windowOpensWithCountdown() {
         Game g = landOnP2Strasburg(2);
-        assertThat(g.rentWindow()).hasValue(new RentWindow(p(2), p(1), 9, 9));
+        assertThat(g.rentWindow()).hasValue(new RentWindow(p(2), p(1), 9, 9, 8));
         assertThat(g.rollAllowedAt()).hasValue(T0.plusSeconds(5));
         assertThat(g.phase()).isEqualTo(Phase.AWAITING_END);
     }

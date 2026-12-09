@@ -30,7 +30,7 @@ public final class Game {
     private final Map<Integer, Deed> deeds = new HashMap<>();
     private PlayerId host;
     private int currentIndex;
-    private Phase phase = Phase.AWAITING_ROLL;
+    private Phase turnPhase = Phase.AWAITING_ROLL;
     private int bankHouses = Rules.BANK_HOUSES;
     private int bankHotels = Rules.BANK_HOTELS;
     private int[] lastRoll = {0, 0};
@@ -41,15 +41,12 @@ public final class Game {
     private RentWindow rentWindow;
     private Debt debt;
     private final Deque<Debt> queuedDebts = new ArrayDeque<>();
-    private Phase phaseBeforeDebt;
     private Instant landedAt;
     /** Transferred mortgaged properties awaiting the new owner's choice: space -> deadline (spec §6.5). */
     private final Map<Integer, Instant> mortgageDecisions = new java.util.TreeMap<>();
-    private Phase phaseBeforeDecision;
     private TradeOffer trade;
     /** Players out of the game, in the order they left. */
     private final List<PlayerId> eliminated = new ArrayList<>();
-    private Phase phaseBeforeTrade;
 
     /** Events collected while handling the current command or tick. */
     private List<Event> out = new ArrayList<>();
@@ -83,7 +80,7 @@ public final class Game {
         if (who == null) {
             throw new RejectedException("unknown player");
         }
-        if (phase == Phase.GAME_OVER) {
+        if (phase() == Phase.GAME_OVER) {
             throw new RejectedException("the game is over");
         }
         out = new ArrayList<>();
@@ -130,7 +127,7 @@ public final class Game {
     /** Handles timeouts. Called by the session layer about once a second. */
     public Outcome tick(Instant now) {
         out = new ArrayList<>();
-        if (phase != Phase.GAME_OVER) {
+        if (phase() != Phase.GAME_OVER) {
             if (trade != null && now.isAfter(trade.deadline())) {
                 PlayerId by = trade.awaiting();
                 closeTrade(now);
@@ -140,10 +137,10 @@ public final class Game {
             if (debt != null && trade == null && now.isAfter(debt.deadline())) {
                 autoPay(now);
             }
-            if (phase != Phase.GAME_OVER) {
+            if (phase() != Phase.GAME_OVER) {
                 expireMortgageDecisions(now);
             }
-            if (phase != Phase.GAME_OVER && !timerPaused() && now.isAfter(turnDeadline)) {
+            if (phase() != Phase.GAME_OVER && !timerPaused() && now.isAfter(turnDeadline)) {
                 passTurnFor(true, now);
             }
         }
@@ -265,9 +262,12 @@ public final class Game {
     /** A forfeit (counted) or a host skip (not counted): the turn passes as if the player had ended it. */
     private void passTurnFor(boolean counted, Instant now) {
         Player cur = current();
-        if (phase == Phase.AWAITING_BUY) {
+        if (trade != null) {
+            closeTrade(now); // only the current player can have proposed it
+        }
+        if (turnPhase == Phase.AWAITING_BUY) {
             out.add(new Event.Passed(cur.id(), cur.position()));
-            phase = Phase.AWAITING_END;
+            turnPhase = Phase.AWAITING_END;
         }
         pendingDouble = false;
         if (!counted) {
@@ -324,9 +324,6 @@ public final class Game {
 
     private void hostSkip(Player who, Instant now) {
         requireHost(who);
-        if (timerPaused()) {
-            throw new RejectedException("wait until the open payment, trade or decision is settled");
-        }
         passTurnFor(false, now);
     }
 
@@ -396,7 +393,7 @@ public final class Game {
     }
 
     void endGame(List<Result> results) {
-        phase = Phase.GAME_OVER;
+        turnPhase = Phase.GAME_OVER;
         trade = null;
         debt = null;
         queuedDebts.clear();
@@ -410,7 +407,7 @@ public final class Game {
         if (debt != null && debt.debtor().equals(who.id())) {
             debt = debt.withDeadline(now.plusSeconds(Rules.DEBT_SECONDS));
         }
-        if (who == current() && phase != Phase.GAME_OVER && !timerPaused()) {
+        if (who == current() && phase() != Phase.GAME_OVER && !timerPaused()) {
             Instant reset = now.plusSeconds(Rules.TURN_SECONDS);
             if (reset.isAfter(turnDeadline)) {
                 turnDeadline = reset;
@@ -451,11 +448,11 @@ public final class Game {
             doublesThisTurn++;
             if (doublesThisTurn == 3) {
                 sendToJail(who);
-                phase = Phase.AWAITING_END;
+                turnPhase = Phase.AWAITING_END;
                 return;
             }
         }
-        phase = Phase.AWAITING_END;
+        turnPhase = Phase.AWAITING_END;
         moveBy(who, d1 + d2, now);
         if (isDouble && !who.inJail()) {
             pendingDouble = true;
@@ -466,7 +463,7 @@ public final class Game {
 
     private void endTurn(Player who, Instant now) {
         requireCurrent(who);
-        if (phase != Phase.AWAITING_END) {
+        if (phase() != Phase.AWAITING_END) {
             throw new RejectedException("you can't end your turn now");
         }
         if (pendingDouble) {
@@ -488,7 +485,7 @@ public final class Game {
         }
         doublesThisTurn = 0;
         pendingDouble = false;
-        setPhase(Phase.AWAITING_ROLL);
+        turnPhase = Phase.AWAITING_ROLL;
         Instant startFrom = rollAllowedAt != null && rollAllowedAt.isAfter(now) ? rollAllowedAt : now;
         turnDeadline = startFrom.plusSeconds(Rules.TURN_SECONDS);
         out.add(new Event.TurnStarted(current().id()));
@@ -538,10 +535,11 @@ public final class Game {
         }
         Deed deed = deeds.get(space.index());
         if (deed == null) {
-            setPhase(Phase.AWAITING_BUY);
+            turnPhase = Phase.AWAITING_BUY;
         } else if (!deed.owner().equals(who.id()) && !deed.mortgaged() && player(deed.owner()).isActive()) {
             int diceTotal = lastRoll[0] + lastRoll[1];
-            rentWindow = new RentWindow(deed.owner(), who.id(), space.index(), diceTotal);
+            rentWindow = new RentWindow(deed.owner(), who.id(), space.index(), diceTotal,
+                    RentCalculator.rent(board, deeds, space.index(), diceTotal));
             Instant from = landedAt != null ? landedAt : now;
             rollAllowedAt = from.plusSeconds(Rules.ROLL_COUNTDOWN_SECONDS);
         }
@@ -556,7 +554,7 @@ public final class Game {
         if (debt != null) {
             throw new RejectedException("wait until the open payment is settled");
         }
-        int amount = RentCalculator.rent(board, deeds, rentWindow.space(), rentWindow.diceTotal());
+        int amount = rentWindow.amount(); // priced when the pawn landed
         if (amount <= 0) {
             throw new RejectedException("no rent is due");
         }
@@ -598,8 +596,6 @@ public final class Game {
             return;
         }
         debt = d;
-        phaseBeforeDebt = phase;
-        phase = Phase.DEBT_DUE;
     }
 
     /** Pays the open debt from the debtor's cash (which must cover it) and resumes play. */
@@ -625,21 +621,13 @@ public final class Game {
             debt = next.withDeadline(now.plusSeconds(Rules.DEBT_SECONDS));
             return;
         }
-        if (trade != null && phase == Phase.TRADE_OPEN) {
-            phaseBeforeTrade = phaseBeforeDebt; // the debt was opened before the trade; play resumes after it
-        } else {
-            phase = phaseBeforeDebt;
-            turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
-        }
-        phaseBeforeDebt = null;
+        resumeTurnTimer(now);
     }
 
-    /** Sets the phase play will be in, deferring it until an open debt is settled. */
-    private void setPhase(Phase p) {
-        if (debt != null) {
-            phaseBeforeDebt = p;
-        } else {
-            phase = p;
+    /** Restarts the turn timer once nothing else is awaited (spec §5.7). */
+    private void resumeTurnTimer(Instant now) {
+        if (!timerPaused()) {
+            turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
         }
     }
 
@@ -647,7 +635,7 @@ public final class Game {
 
     private void build(Player who, Map<Integer, Integer> request) {
         requireCurrent(who);
-        if (phase != Phase.AWAITING_ROLL && phase != Phase.AWAITING_END) {
+        if (phase() != Phase.AWAITING_ROLL && phase() != Phase.AWAITING_END) {
             throw new RejectedException("you can't build now");
         }
         Map<Integer, Deed> sim = new HashMap<>(deeds);
@@ -823,7 +811,7 @@ public final class Game {
     }
 
     private void payOffMortgage(Player who, int space) {
-        if (who != current() || (phase != Phase.AWAITING_ROLL && phase != Phase.AWAITING_END)) {
+        if (who != current() || (phase() != Phase.AWAITING_ROLL && phase() != Phase.AWAITING_END)) {
             throw new RejectedException("you can pay off a mortgage only on your turn");
         }
         Deed d = deeds.get(space);
@@ -861,11 +849,7 @@ public final class Game {
             return;
         }
         deeds.put(space, deeds.get(space).withPayOffAtPar(true));
-        if (mortgageDecisions.isEmpty()) {
-            phaseBeforeDecision = phase;
-        }
         mortgageDecisions.put(space, now.plusSeconds(Rules.DECISION_SECONDS));
-        phase = Phase.MORTGAGE_DECISION;
         int fee = tenPercent(board.space(space).mortgageValue());
         out.add(new Event.MortgageTransferFee(to, space, fee));
         chargeOrOwe(to, null, fee, "10% fee on " + board.space(space).name(), now);
@@ -910,11 +894,7 @@ public final class Game {
 
     private void resolveDecision(int space, Instant now) {
         mortgageDecisions.remove(space);
-        if (mortgageDecisions.isEmpty()) {
-            phase = phaseBeforeDecision;
-            phaseBeforeDecision = null;
-            turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
-        }
+        resumeTurnTimer(now);
     }
 
     public java.util.Set<Integer> pendingMortgageDecisions(PlayerId owner) {
@@ -942,8 +922,6 @@ public final class Game {
         if (who.cash() < terms.giveCash()) {
             throw new RejectedException("not enough cash");
         }
-        phaseBeforeTrade = phase;
-        phase = Phase.TRADE_OPEN;
         trade = new TradeOffer(who.id(), partnerId, terms, partnerId, now.plusSeconds(Rules.TRADE_SECONDS));
         out.add(new Event.TradeOpened(who.id(), partnerId));
     }
@@ -1072,9 +1050,7 @@ public final class Game {
 
     private void closeTrade(Instant now) {
         trade = null;
-        phase = phaseBeforeTrade;
-        phaseBeforeTrade = null;
-        turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
+        resumeTurnTimer(now);
     }
 
     /** Selling and mortgaging: on your own turn, or any time while you owe money (spec §6.2). */
@@ -1092,7 +1068,7 @@ public final class Game {
 
     /** Own turn between actions: rolling, building, paying off. */
     private boolean inOwnTurnPause(Player who) {
-        return who == current() && (phase == Phase.AWAITING_ROLL || phase == Phase.AWAITING_END);
+        return who == current() && (phase() == Phase.AWAITING_ROLL || phase() == Phase.AWAITING_END);
     }
 
     private boolean mayManageProperty(Player who) {
@@ -1100,20 +1076,20 @@ public final class Game {
     }
 
     private boolean mayRoll(Player who) {
-        return who == current() && (phase == Phase.AWAITING_ROLL || (phase == Phase.AWAITING_END && pendingDouble));
+        return who == current() && (phase() == Phase.AWAITING_ROLL || (phase() == Phase.AWAITING_END && pendingDouble));
     }
 
     private boolean mayProposeTrade(Player who) {
-        return who == current() && (inOwnTurnPause(who) || (phase == Phase.DEBT_DUE && isOwing(who)));
+        return who == current() && (inOwnTurnPause(who) || (phase() == Phase.DEBT_DUE && isOwing(who)));
     }
 
     private boolean mayCallRent(Player who) {
         return rentWindow != null && rentWindow.owner().equals(who.id()) && debt == null
-                && RentCalculator.rent(board, deeds, rentWindow.space(), rentWindow.diceTotal()) > 0;
+                && rentWindow.amount() > 0;
     }
 
     private boolean jailedBeforeRoll(Player who) {
-        return who == current() && who.inJail() && phase == Phase.AWAITING_ROLL;
+        return who == current() && who.inJail() && phase() == Phase.AWAITING_ROLL;
     }
 
     private boolean canMortgage(Player who, int space) {
@@ -1135,13 +1111,13 @@ public final class Game {
     /** What {@code id} may do right now (spec §4.2 buttons). */
     public LegalActions legalActions(PlayerId id, Instant now) {
         Player me = player(id);
-        if (me == null || !me.isActive() || phase == Phase.GAME_OVER) {
+        if (me == null || !me.isActive() || phase() == Phase.GAME_OVER) {
             return LegalActions.none(turnDeadline);
         }
         boolean canRoll = mayRoll(me);
         Optional<Instant> countdown = canRoll && rollAllowedAt != null && rollAllowedAt.isAfter(now)
                 ? Optional.of(rollAllowedAt) : Optional.empty();
-        boolean canBuy = me == current() && phase == Phase.AWAITING_BUY;
+        boolean canBuy = me == current() && phase() == Phase.AWAITING_BUY;
         boolean canTrade = mayProposeTrade(me);
         java.util.Set<PlayerId> partners = new java.util.HashSet<>();
         java.util.Set<Integer> tradeable = new java.util.TreeSet<>();
@@ -1179,8 +1155,8 @@ public final class Game {
             players.stream().filter(o -> o.isActive() && o != me).forEach(o -> removable.add(o.id()));
         }
         return new LegalActions(
-                canRoll, countdown, canRoll && phase == Phase.AWAITING_END,
-                me == current() && phase == Phase.AWAITING_END && !pendingDouble,
+                canRoll, countdown, canRoll && phase() == Phase.AWAITING_END,
+                me == current() && phase() == Phase.AWAITING_END && !pendingDouble,
                 canBuy, canBuy && me.cash() >= board.space(me.position()).price(), canBuy,
                 mayCallRent(me), isOwing(me) && me.cash() >= debt.amount(), canTrade,
                 partners, tradeable,
@@ -1190,7 +1166,7 @@ public final class Game {
                 jailedBeforeRoll(me) && me.cash() >= Rules.JAIL_FINE,
                 jailedBeforeRoll(me) && !me.jailCards().isEmpty(),
                 debt == null ? pendingMortgageDecisions(id) : java.util.Set.of(),
-                isHost, isHost && !timerPaused(), removable, isHost,
+                isHost, isHost, removable, isHost,
                 turnDeadline, isOwing(me) ? Optional.of(debt.deadline()) : Optional.empty());
     }
 
@@ -1212,14 +1188,14 @@ public final class Game {
         }
         who.addCash(-space.price());
         deeds.put(space.index(), Deed.owned(who.id()));
-        phase = Phase.AWAITING_END;
+        turnPhase = Phase.AWAITING_END;
         out.add(new Event.Bought(who.id(), space.index(), space.price()));
     }
 
     private void pass(Player who) {
         requireCurrent(who);
         requirePhase(Phase.AWAITING_BUY);
-        phase = Phase.AWAITING_END;
+        turnPhase = Phase.AWAITING_END;
         out.add(new Event.Passed(who.id(), who.position()));
     }
 
@@ -1294,7 +1270,7 @@ public final class Game {
     // ------------------------------------------------------------------ jail (spec §6.6)
 
     private void rollFromJail(Player who, int d1, int d2, Instant now) {
-        phase = Phase.AWAITING_END;
+        turnPhase = Phase.AWAITING_END;
         if (d1 == d2) {
             who.setInJail(false);
             out.add(new Event.LeftJail(who.id(), "doubles"));
@@ -1358,7 +1334,7 @@ public final class Game {
     }
 
     private void requirePhase(Phase expected) {
-        if (phase != expected) {
+        if (phase() != expected) {
             throw new RejectedException("you can't do that now");
         }
     }
@@ -1367,7 +1343,13 @@ public final class Game {
 
     public Board board() { return board; }
 
-    public Phase phase() { return phase; }
+    public Phase phase() {
+        if (turnPhase == Phase.GAME_OVER) return Phase.GAME_OVER;
+        if (trade != null) return Phase.TRADE_OPEN;
+        if (debt != null) return Phase.DEBT_DUE;
+        if (!mortgageDecisions.isEmpty()) return Phase.MORTGAGE_DECISION;
+        return turnPhase;
+    }
 
     public Player current() { return players.get(currentIndex); }
 
