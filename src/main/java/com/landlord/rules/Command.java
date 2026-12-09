@@ -14,4 +14,15 @@ public sealed interface Command {
     record CallRent() implements Command { }
 
     record PayDebt() implements Command { }
+
+    /** Houses to add per space, applied one at a time under the even rule. A 5th step on a street is a hotel. */
+    record Build(java.util.Map<Integer, Integer> housesBySpace) implements Command {
+        public Build {
+            housesBySpace = java.util.Map.copyOf(housesBySpace);
+        }
+    }
+
+    record SellBuilding(int space) implements Command { }
+
+    record SellGroup(ColorGroup group) implements Command { }
 }

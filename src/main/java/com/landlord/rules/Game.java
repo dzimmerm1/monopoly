@@ -84,6 +84,15 @@ public final class Game {
             case Command.Pass p -> pass(who);
             case Command.CallRent c -> callRent(who, now);
             case Command.PayDebt p -> payDebt(who, now);
+            case Command.Build b -> build(who, b.housesBySpace());
+            case Command.SellBuilding s -> {
+                requireMayManageProperty(who);
+                sellOne(who, s.space());
+            }
+            case Command.SellGroup s -> {
+                requireMayManageProperty(who);
+                sellGroup(who, s.group());
+            }
         }
         afterAccepted(who, now);
         return new Outcome(out);
@@ -273,6 +282,175 @@ public final class Game {
         out.add(new Event.DebtPaid(d.debtor(), d.creditor(), d.amount(), automatic, raisedBy));
     }
 
+    // ------------------------------------------------------------------ building and selling (spec §5.6, §6.4)
+
+    private void build(Player who, Map<Integer, Integer> request) {
+        requireCurrent(who);
+        if (phase != Phase.AWAITING_ROLL && phase != Phase.AWAITING_END) {
+            throw new RejectedException("you can't build now");
+        }
+        Map<Integer, Deed> sim = new HashMap<>(deeds);
+        Map<Integer, Integer> remaining = new java.util.TreeMap<>(request);
+        remaining.values().removeIf(n -> n <= 0);
+        if (remaining.isEmpty()) {
+            throw new RejectedException("nothing to build");
+        }
+        int houses = bankHouses;
+        int hotels = bankHotels;
+        int cost = 0;
+        Map<ColorGroup, int[]> perGroup = new java.util.EnumMap<>(ColorGroup.class); // {houses, hotels, cost}
+        boolean progress = true;
+        while (!remaining.isEmpty() && progress) {
+            progress = false;
+            for (Integer space : List.copyOf(remaining.keySet())) {
+                if (!Buildings.canAddOne(board, sim, space, who.id())) {
+                    continue;
+                }
+                Deed d = sim.get(space);
+                Space s = board.space(space);
+                int[] g = perGroup.computeIfAbsent(s.group(), k -> new int[3]);
+                if (d.buildings() == 4) {
+                    if (hotels == 0) {
+                        throw new RejectedException("the bank is out of hotels");
+                    }
+                    hotels--;
+                    houses += 4;
+                    g[1]++;
+                } else {
+                    if (houses == 0) {
+                        throw new RejectedException("the bank is out of houses");
+                    }
+                    houses--;
+                    g[0]++;
+                }
+                sim.put(space, d.withBuildings(d.buildings() + 1));
+                cost += s.houseCost();
+                g[2] += s.houseCost();
+                remaining.merge(space, -1, Integer::sum);
+                remaining.values().removeIf(n -> n <= 0);
+                progress = true;
+            }
+        }
+        if (!remaining.isEmpty()) {
+            throw new RejectedException("houses must be built evenly on a full color group you own");
+        }
+        if (who.cash() < cost) {
+            throw new RejectedException("not enough cash");
+        }
+        deeds.putAll(sim);
+        bankHouses = houses;
+        bankHotels = hotels;
+        who.addCash(-cost);
+        perGroup.forEach((group, g) -> out.add(new Event.Built(who.id(), group, g[0], g[1], g[2])));
+    }
+
+    /** Sells one building from {@code space} under the even rule. Returns the refund. */
+    int sellOne(Player who, int space) {
+        if (!Buildings.canRemoveOne(board, deeds, space, who.id())) {
+            throw new RejectedException("buildings must be sold evenly");
+        }
+        Space s = board.space(space);
+        Deed d = deeds.get(space);
+        int half = s.houseCost() / 2;
+        if (!d.hasHotel()) {
+            deeds.put(space, d.withBuildings(d.buildings() - 1));
+            bankHouses++;
+            who.addCash(half);
+            out.add(new Event.BuildingsSold(who.id(), s.group(), 1, 0, half));
+            return half;
+        }
+        if (bankHouses >= 4) {
+            deeds.put(space, d.withBuildings(4));
+            bankHouses -= 4;
+            bankHotels++;
+            who.addCash(half);
+            out.add(new Event.BuildingsSold(who.id(), s.group(), 0, 1, half));
+            return half;
+        }
+        return levelGroupDown(who, s.group());
+    }
+
+    /**
+     * Breaking a hotel when the bank has fewer than 4 houses: every building in the group comes down
+     * evenly, as high as the available houses allow, extra going to the lowest space index first.
+     */
+    private int levelGroupDown(Player who, ColorGroup group) {
+        List<Space> members = board.group(group);
+        int levels = 0;
+        int hotelsInGroup = 0;
+        int housesInGroup = 0;
+        for (Space m : members) {
+            Deed d = deeds.get(m.index());
+            levels += d.buildings();
+            if (d.hasHotel()) {
+                hotelsInGroup++;
+            } else {
+                housesInGroup += d.buildings();
+            }
+        }
+        int available = bankHouses + housesInGroup;
+        int placed = Math.min(available, 4 * members.size());
+        int each = placed / members.size();
+        int extra = placed % members.size();
+        for (int i = 0; i < members.size(); i++) {
+            int index = members.get(i).index();
+            deeds.put(index, deeds.get(index).withBuildings(each + (i < extra ? 1 : 0)));
+        }
+        bankHouses = available - placed;
+        bankHotels += hotelsInGroup;
+        int removed = levels - placed;
+        int refund = removed * (members.get(0).houseCost() / 2);
+        who.addCash(refund);
+        out.add(new Event.BuildingsSold(who.id(), group, removed - hotelsInGroup, hotelsInGroup, refund));
+        return refund;
+    }
+
+    /** Sells every building in the group. Returns the refund. */
+    int sellGroup(Player who, ColorGroup group) {
+        int houses = 0;
+        int hotels = 0;
+        int levels = 0;
+        for (Space m : board.group(group)) {
+            Deed d = deeds.get(m.index());
+            if (d == null || !d.owner().equals(who.id())) {
+                if (d != null && d.buildings() > 0) {
+                    throw new RejectedException("you don't own that group");
+                }
+                continue;
+            }
+            levels += d.buildings();
+            if (d.hasHotel()) {
+                hotels++;
+            } else {
+                houses += d.buildings();
+            }
+        }
+        if (levels == 0) {
+            throw new RejectedException("there are no buildings to sell");
+        }
+        for (Space m : board.group(group)) {
+            Deed d = deeds.get(m.index());
+            if (d != null) {
+                deeds.put(m.index(), d.withBuildings(0));
+            }
+        }
+        bankHouses += houses;
+        bankHotels += hotels;
+        int refund = levels * (board.group(group).get(0).houseCost() / 2);
+        who.addCash(refund);
+        out.add(new Event.BuildingsSold(who.id(), group, levels - hotels, hotels, refund));
+        return refund;
+    }
+
+    /** Selling and mortgaging: on your own turn, or any time while you owe money (spec §6.2). */
+    private void requireMayManageProperty(Player who) {
+        boolean owing = debt != null && debt.debtor().equals(who.id());
+        boolean ownTurn = who == current() && (phase == Phase.AWAITING_ROLL || phase == Phase.AWAITING_END);
+        if (!owing && !ownTurn) {
+            throw new RejectedException("you can't do that now");
+        }
+    }
+
     private void transfer(Player from, PlayerId toOrBank, int amount) {
         from.addCash(-amount);
         if (toOrBank != null) {
@@ -373,6 +551,8 @@ public final class Game {
     void testSetCash(PlayerId id, int cash) { player(id).setCash(cash); }
 
     void testSetBankHouses(int n) { bankHouses = n; }
+
+    void testSetBankHotels(int n) { bankHotels = n; }
 
     void testGiveDeed(int space, PlayerId owner, int buildings, boolean mortgaged) {
         deeds.put(space, new Deed(owner, buildings, mortgaged, false));

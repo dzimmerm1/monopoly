@@ -17,6 +17,10 @@ public sealed interface Event {
 
     record Passed(PlayerId player, int space) implements Event { }
 
+    record Built(PlayerId player, ColorGroup group, int houses, int hotels, int cost) implements Event { }
+
+    record BuildingsSold(PlayerId player, ColorGroup group, int houses, int hotels, int refund) implements Event { }
+
     record RentCalled(PlayerId owner, PlayerId lander, int space, int amount) implements Event { }
 
     /** {@code creditor} is null for the bank. {@code raisedBy} lists what was sold or mortgaged automatically. */
