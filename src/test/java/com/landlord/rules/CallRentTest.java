@@ -115,7 +115,10 @@ class CallRentTest {
                 .isInstanceOf(RejectedException.class);
         assertThatThrownBy(() -> g.apply(p(2), new Command.EndTurn(), at(6)))
                 .isInstanceOf(RejectedException.class);
-        // Task 9 adds: p1 may Mortgage while owing. Task 11 adds: p1 may not ProposeTrade (not their turn).
+        // p1 may not trade while owing on someone else's turn (Task 11); mortgaging is covered in MortgageTest.
+        assertThatThrownBy(() -> g.apply(p(1), new Command.ProposeTrade(p(3),
+                new Terms(java.util.Set.of(), java.util.Set.of(9), 10, 0, java.util.List.of(), java.util.List.of())), at(6)))
+                .isInstanceOf(RejectedException.class);
         g.apply(p(1), new Command.PayDebt(), at(7));
         assertThat(g.phase()).isEqualTo(Phase.AWAITING_ROLL);
         assertThat(g.current().id()).isEqualTo(p(2));

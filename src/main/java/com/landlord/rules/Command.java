@@ -36,4 +36,14 @@ public sealed interface Command {
     record PayJailFine() implements Command { }
 
     record UseJailCard() implements Command { }
+
+    /** Terms are from the proposer's (trader's) side. */
+    record ProposeTrade(PlayerId partner, Terms terms) implements Command { }
+
+    record AcceptTrade() implements Command { }
+
+    record DeclineTrade() implements Command { }
+
+    /** New terms, still written from the original trader's side. */
+    record CounterTrade(Terms terms) implements Command { }
 }

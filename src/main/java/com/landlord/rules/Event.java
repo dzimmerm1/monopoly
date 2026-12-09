@@ -35,6 +35,15 @@ public sealed interface Event {
 
     record JailCardUsed(PlayerId player, DeckType deck) implements Event { }
 
+    record TradeOpened(PlayerId trader, PlayerId partner) implements Event { }
+
+    record TradeCountered(PlayerId by) implements Event { }
+
+    record TradeDeclined(PlayerId by, boolean timedOut) implements Event { }
+
+    /** The final deal is public, cash included (spec §5.4). */
+    record TradeCompleted(PlayerId trader, PlayerId partner, Terms terms) implements Event { }
+
     record RentCalled(PlayerId owner, PlayerId lander, int space, int amount) implements Event { }
 
     /** {@code creditor} is null for the bank. {@code raisedBy} lists what was sold or mortgaged automatically. */

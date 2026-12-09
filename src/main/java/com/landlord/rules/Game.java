@@ -46,6 +46,8 @@ public final class Game {
     /** Transferred mortgaged properties awaiting the new owner's choice: space -> deadline (spec §6.5). */
     private final Map<Integer, Instant> mortgageDecisions = new java.util.TreeMap<>();
     private Phase phaseBeforeDecision;
+    private TradeOffer trade;
+    private Phase phaseBeforeTrade;
 
     /** Events collected while handling the current command or tick. */
     private List<Event> out = new ArrayList<>();
@@ -107,6 +109,14 @@ public final class Game {
             case Command.DecideTransferredMortgage d -> decideTransferred(who, d.space(), d.payOffNow(), now);
             case Command.PayJailFine j -> payJailFine(who);
             case Command.UseJailCard j -> useJailCard(who);
+            case Command.ProposeTrade t -> proposeTrade(who, t.partner(), t.terms(), now);
+            case Command.AcceptTrade a -> acceptTrade(who, now);
+            case Command.DeclineTrade d -> {
+                requireAwaiting(who);
+                closeTrade(now);
+                out.add(new Event.TradeDeclined(who.id(), false));
+            }
+            case Command.CounterTrade c -> counterTrade(who, c.terms(), now);
         }
         afterAccepted(who, now);
         return new Outcome(out);
@@ -117,6 +127,11 @@ public final class Game {
         out = new ArrayList<>();
         if (phase != Phase.GAME_OVER) {
             expireMortgageDecisions(now);
+            if (trade != null && now.isAfter(trade.deadline())) {
+                PlayerId by = trade.awaiting();
+                closeTrade(now);
+                out.add(new Event.TradeDeclined(by, true));
+            }
         }
         return new Outcome(out);
     }
@@ -135,7 +150,7 @@ public final class Game {
 
     /** The turn timer stops while someone else's answer or payment is awaited (spec §5.7). */
     private boolean timerPaused() {
-        return debt != null || !mortgageDecisions.isEmpty();
+        return debt != null || !mortgageDecisions.isEmpty() || trade != null;
     }
 
     // ------------------------------------------------------------------ turn flow
@@ -341,9 +356,13 @@ public final class Game {
             debt = next.withDeadline(now.plusSeconds(Rules.DEBT_SECONDS));
             return;
         }
-        phase = phaseBeforeDebt;
+        if (trade != null && phase == Phase.TRADE_OPEN) {
+            phaseBeforeTrade = phaseBeforeDebt; // the debt was opened before the trade; play resumes after it
+        } else {
+            phase = phaseBeforeDebt;
+            turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
+        }
         phaseBeforeDebt = null;
-        turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
     }
 
     /** Sets the phase play will be in, deferring it until an open debt is settled. */
@@ -639,6 +658,157 @@ public final class Game {
         return result;
     }
 
+    // ------------------------------------------------------------------ trades (spec §5.4)
+
+    private void proposeTrade(Player who, PlayerId partnerId, Terms terms, Instant now) {
+        requireCurrent(who);
+        boolean owing = phase == Phase.DEBT_DUE && debt.debtor().equals(who.id());
+        if (phase != Phase.AWAITING_ROLL && phase != Phase.AWAITING_END && !owing) {
+            throw new RejectedException("you can't trade now");
+        }
+        Player partner = player(partnerId);
+        if (partner == null || partner == who || !partner.isActive()) {
+            throw new RejectedException("pick another player to trade with");
+        }
+        checkTerms(who, partner, terms);
+        if (who.cash() < terms.giveCash()) {
+            throw new RejectedException("not enough cash");
+        }
+        phaseBeforeTrade = phase;
+        phase = Phase.TRADE_OPEN;
+        trade = new TradeOffer(who.id(), partnerId, terms, partnerId, now.plusSeconds(Rules.DECISION_SECONDS));
+        out.add(new Event.TradeOpened(who.id(), partnerId));
+    }
+
+    private void counterTrade(Player who, Terms terms, Instant now) {
+        requireAwaiting(who);
+        Player trader = player(trade.trader());
+        Player partner = player(trade.partner());
+        checkTerms(trader, partner, terms);
+        int counterGives = who == trader ? terms.giveCash() : terms.getCash();
+        if (who.cash() < counterGives) {
+            throw new RejectedException("not enough cash");
+        }
+        PlayerId next = who == trader ? trade.partner() : trade.trader();
+        trade = new TradeOffer(trade.trader(), trade.partner(), terms, next, now.plusSeconds(Rules.DECISION_SECONDS));
+        out.add(new Event.TradeCountered(who.id()));
+    }
+
+    private void acceptTrade(Player who, Instant now) {
+        requireAwaiting(who);
+        TradeOffer t = trade;
+        Player trader = player(t.trader());
+        Player partner = player(t.partner());
+        Terms terms = t.terms();
+        String problem = tradeProblem(t, who);
+        if (problem != null) {
+            throw new RejectedException(problem);
+        }
+        closeTrade(now);
+        trader.addCash(terms.getCash() - terms.giveCash());
+        partner.addCash(terms.giveCash() - terms.getCash());
+        for (DeckType card : terms.giveJailCards()) {
+            trader.jailCardsMutable().remove(card);
+            partner.jailCardsMutable().add(card);
+        }
+        for (DeckType card : terms.getJailCards()) {
+            partner.jailCardsMutable().remove(card);
+            trader.jailCardsMutable().add(card);
+        }
+        out.add(new Event.TradeCompleted(t.trader(), t.partner(), terms));
+        for (Integer space : new java.util.TreeSet<>(terms.giveSpaces())) {
+            transferDeed(space, t.partner(), now);
+        }
+        for (Integer space : new java.util.TreeSet<>(terms.getSpaces())) {
+            transferDeed(space, t.trader(), now);
+        }
+    }
+
+    /** True when {@code id} is the one the open trade waits on and the deal can still go through. */
+    public boolean canAcceptTrade(PlayerId id) {
+        return trade != null && trade.awaiting().equals(id) && tradeProblem(trade, player(id)) == null;
+    }
+
+    public Optional<TradeOffer> trade() { return Optional.ofNullable(trade); }
+
+    /** Why the deal can't go through now, worded for the accepter, or null if it can. */
+    private String tradeProblem(TradeOffer t, Player accepter) {
+        Player trader = player(t.trader());
+        Player partner = player(t.partner());
+        Terms terms = t.terms();
+        try {
+            checkTerms(trader, partner, terms);
+        } catch (RejectedException e) {
+            return "the deal is no longer possible: " + e.getMessage();
+        }
+        boolean accepterIsTrader = accepter == trader;
+        Player other = accepterIsTrader ? partner : trader;
+        int accepterGives = accepterIsTrader ? terms.giveCash() : terms.getCash();
+        int accepterGets = accepterIsTrader ? terms.getCash() : terms.giveCash();
+        int otherGives = accepterIsTrader ? terms.getCash() : terms.giveCash();
+        if (other.cash() < otherGives) {
+            return "the deal is no longer possible";
+        }
+        int fees = 0;
+        for (Integer space : accepterIsTrader ? terms.getSpaces() : terms.giveSpaces()) {
+            if (deeds.get(space).mortgaged()) {
+                fees += tenPercent(board.space(space).mortgageValue());
+            }
+        }
+        if (accepter.cash() < accepterGives || accepter.cash() - accepterGives + accepterGets < fees) {
+            return "not enough cash";
+        }
+        return null;
+    }
+
+    /** Ownership, buildings and jail cards for terms seen from the trader's side. Cash is checked separately. */
+    private void checkTerms(Player trader, Player partner, Terms terms) {
+        if (terms.isEmpty()) {
+            throw new RejectedException("the trade is empty");
+        }
+        if (terms.giveCash() < 0 || terms.getCash() < 0) {
+            throw new RejectedException("cash amounts can't be negative");
+        }
+        checkSpaces(trader, terms.giveSpaces());
+        checkSpaces(partner, terms.getSpaces());
+        checkJailCards(trader, terms.giveJailCards());
+        checkJailCards(partner, terms.getJailCards());
+    }
+
+    private void checkSpaces(Player owner, java.util.Set<Integer> spaces) {
+        for (Integer space : spaces) {
+            Deed d = deeds.get(space);
+            if (d == null || !d.owner().equals(owner.id())) {
+                throw new RejectedException("that property isn't theirs to trade");
+            }
+            if (Buildings.groupHasBuildings(board, deeds, board.space(space).group())) {
+                throw new RejectedException("sell the buildings on that group before trading it");
+            }
+        }
+    }
+
+    private static void checkJailCards(Player owner, List<DeckType> cards) {
+        List<DeckType> held = new ArrayList<>(owner.jailCards());
+        for (DeckType card : cards) {
+            if (!held.remove(card)) {
+                throw new RejectedException("that jail card isn't theirs to trade");
+            }
+        }
+    }
+
+    private void requireAwaiting(Player who) {
+        if (trade == null || !trade.awaiting().equals(who.id())) {
+            throw new RejectedException("there's no trade waiting on you");
+        }
+    }
+
+    private void closeTrade(Instant now) {
+        trade = null;
+        phase = phaseBeforeTrade;
+        phaseBeforeTrade = null;
+        turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
+    }
+
     /** Selling and mortgaging: on your own turn, or any time while you owe money (spec §6.2). */
     private void requireMayManageProperty(Player who) {
         boolean owing = debt != null && debt.debtor().equals(who.id());
@@ -875,6 +1045,14 @@ public final class Game {
         Card card = deck.stream().filter(c -> c.number() == number).findFirst().orElseThrow();
         deck.remove(card);
         deck.addFirst(card);
+    }
+
+    void testGiveJailCard(PlayerId id, DeckType deckType) {
+        Deque<Card> deck = decks.get(deckType);
+        Card card = deck.stream().filter(c -> c.action() instanceof CardAction.JailFree).findFirst().orElseThrow();
+        deck.remove(card);
+        jailCardsHeld.computeIfAbsent(deckType, k -> new ArrayDeque<>()).add(card);
+        player(id).jailCardsMutable().add(deckType);
     }
 
     List<Card> testDeck(DeckType deckType) { return List.copyOf(decks.get(deckType)); }
