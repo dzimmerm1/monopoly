@@ -388,10 +388,10 @@ The base package is **`com.landlord`**, so `…rules` means `com.landlord.rules`
 `rules` must not import Quarkus, JSF or anything else outside the JDK.
 
 ### 9.2 Rules engine
-- **`GameState`:** an immutable snapshot of the players, positions, cash, ownership, buildings, mortgages, decks, bank supply, the current phase, any rent that can still be called, and any open trade.
+- **`Game`:** one mutable object per game, holding the players, positions, cash, ownership, buildings, mortgages, decks, bank supply, the current phase, any rent that can still be called, and any open trade. The session layer guards each game with its own lock, so only one command runs at a time.
 - **`Command`:** a sealed interface of player actions: `Roll`, `Buy`, `Pass`, `CallRent`, `PayRent`, `Build(batch)`, `SellBuildings`, `Mortgage`, `PayOffMortgage`, `ProposeTrade`, `AcceptTrade`, `DeclineTrade`, `CounterTrade`, `PayJailFine`, `UseJailCard`, `EndTurn`, `DeclareBankruptcy`, plus the host-only `EndGameEarly`, `SkipTurn` and `RemovePlayer`, and so on.
-- **`Engine.apply(state, playerId, command, now)`** returns either a new state plus `Event`s, or `Rejected(reason)`.
-- **`Engine.tick(state, now)`** handles every timeout:
+- **`Game.apply(playerId, command, now)`** checks the command completely before changing anything. It returns the `Event`s it caused, or throws `RejectedException(reason)` and leaves the game unchanged.
+- **`Game.tick(now)`** handles every timeout:
   - the turn timer, forfeits and removal after two forfeits
   - automatic rent payment and raising cash
   - automatic trade declines
@@ -442,7 +442,7 @@ The base package is **`com.landlord`**, so `…rules` means `com.landlord.rules`
 - Tap targets are at least 44 px, which is why the board needs pinch-to-zoom.
 
 ### 9.8 Persistence
-v1 keeps games **in memory**, and a restart ends games in progress. Finished or idle games are removed after **[assumed]** 6 hours. `GameState` is a plain value, so saving games to a database can be added later without changing the engine.
+v1 keeps games **in memory**, and a restart ends games in progress. Finished or idle games are removed after **[assumed]** 6 hours. Saving games to a database can be added later by serializing `Game`, without changing the rules.
 
 ## 10. Non-functional requirements
 - **Latency:** an action shows up on every phone within 1 second.

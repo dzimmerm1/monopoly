@@ -1,0 +1,253 @@
+package com.landlord.rules;
+
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * One game in progress: the rules engine (spec §5–§7). Mutable; the session layer guards each game
+ * with its own lock. Every command is checked fully before anything changes, so a rejected command
+ * leaves the game exactly as it was.
+ */
+public final class Game {
+
+    public record NewPlayer(PlayerId id, String nickname, Pawn pawn) {
+    }
+
+    private final Board board;
+    private final Dice dice;
+    private final Map<DeckType, Deque<Card>> decks = new EnumMap<>(DeckType.class);
+    private final List<Player> players = new ArrayList<>();
+    private final Map<Integer, Deed> deeds = new HashMap<>();
+    private PlayerId host;
+    private int currentIndex;
+    private Phase phase = Phase.AWAITING_ROLL;
+    private int bankHouses = Rules.BANK_HOUSES;
+    private int bankHotels = Rules.BANK_HOTELS;
+    private int[] lastRoll = {0, 0};
+    private int doublesThisTurn;
+    private boolean pendingDouble;
+    private Instant turnDeadline;
+    private Instant rollAllowedAt;
+
+    /** Events collected while handling the current command or tick. */
+    private List<Event> out = new ArrayList<>();
+
+    private Game(Board board, Dice dice) {
+        this.board = board;
+        this.dice = dice;
+    }
+
+    public static Game start(Board board, Map<DeckType, List<Card>> decks, List<NewPlayer> players,
+                             PlayerId host, Dice dice, Shuffler shuffler, Instant now) {
+        if (players.size() < 2 || players.size() > 6) {
+            throw new IllegalArgumentException("a game needs 2 to 6 players");
+        }
+        Game g = new Game(board, dice);
+        for (NewPlayer np : players) {
+            g.players.add(new Player(np.id(), np.nickname(), np.pawn(), Rules.START_CASH));
+        }
+        for (DeckType d : DeckType.values()) {
+            g.decks.put(d, new ArrayDeque<>(shuffler.shuffle(decks.getOrDefault(d, List.of()))));
+        }
+        g.host = host;
+        g.turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
+        return g;
+    }
+
+    // ------------------------------------------------------------------ commands
+
+    public Outcome apply(PlayerId actor, Command command, Instant now) {
+        Player who = player(actor);
+        if (who == null) {
+            throw new RejectedException("unknown player");
+        }
+        if (phase == Phase.GAME_OVER) {
+            throw new RejectedException("the game is over");
+        }
+        out = new ArrayList<>();
+        switch (command) {
+            case Command.Roll r -> roll(who, now);
+            case Command.EndTurn e -> endTurn(who, now);
+        }
+        afterAccepted(who, now);
+        return new Outcome(out);
+    }
+
+    /** Handles timeouts. Called by the session layer about once a second. */
+    public Outcome tick(Instant now) {
+        out = new ArrayList<>();
+        return new Outcome(out);
+    }
+
+    private void afterAccepted(Player who, Instant now) {
+        if (who == current() && phase != Phase.GAME_OVER && !timerPaused()) {
+            Instant reset = now.plusSeconds(Rules.TURN_SECONDS);
+            if (reset.isAfter(turnDeadline)) {
+                turnDeadline = reset;
+            }
+        }
+    }
+
+    private boolean timerPaused() {
+        return false;
+    }
+
+    // ------------------------------------------------------------------ turn flow
+
+    private void roll(Player who, Instant now) {
+        requireCurrent(who);
+        boolean rollAgain = phase == Phase.AWAITING_END && pendingDouble;
+        if (phase != Phase.AWAITING_ROLL && !rollAgain) {
+            throw new RejectedException("you can't roll now");
+        }
+        if (rollAllowedAt != null && now.isBefore(rollAllowedAt)) {
+            throw new RejectedException("wait for the countdown");
+        }
+        int d1 = dice.roll();
+        int d2 = dice.roll();
+        lastRoll = new int[]{d1, d2};
+        rollAllowedAt = null;
+        pendingDouble = false;
+        out.add(new Event.DiceRolled(who.id(), d1, d2));
+        turnDeadline = now.plusSeconds(Rules.ANIMATION_ALLOWANCE_SECONDS + Rules.TURN_SECONDS);
+        boolean isDouble = d1 == d2;
+        if (isDouble) {
+            doublesThisTurn++;
+            if (doublesThisTurn == 3) {
+                sendToJail(who);
+                phase = Phase.AWAITING_END;
+                return;
+            }
+        }
+        phase = Phase.AWAITING_END;
+        moveBy(who, d1 + d2, now);
+        if (isDouble && !who.inJail()) {
+            pendingDouble = true;
+        }
+    }
+
+    private void endTurn(Player who, Instant now) {
+        requireCurrent(who);
+        if (phase != Phase.AWAITING_END) {
+            throw new RejectedException("you can't end your turn now");
+        }
+        if (pendingDouble) {
+            throw new RejectedException("you rolled doubles: roll again");
+        }
+        advanceTurn(now);
+    }
+
+    void advanceTurn(Instant now) {
+        Player was = current();
+        out.add(new Event.TurnEnded(was.id()));
+        int n = players.size();
+        for (int step = 1; step <= n; step++) {
+            int i = (currentIndex + step) % n;
+            if (players.get(i).isActive()) {
+                currentIndex = i;
+                break;
+            }
+        }
+        doublesThisTurn = 0;
+        pendingDouble = false;
+        phase = Phase.AWAITING_ROLL;
+        turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
+        out.add(new Event.TurnStarted(current().id()));
+    }
+
+    // ------------------------------------------------------------------ movement
+
+    /** Moves forward by {@code steps}, paying for passing or landing on Start, then resolves the landing. */
+    void moveBy(Player who, int steps, Instant now) {
+        int from = who.position();
+        int to = Math.floorMod(from + steps, Board.SIZE);
+        boolean passedStart = steps > 0 && (from + steps) >= Board.SIZE;
+        who.setPosition(to);
+        if (passedStart) {
+            who.addCash(Rules.PASS_START);
+        }
+        out.add(new Event.Moved(who.id(), from, to, passedStart));
+        resolveLanding(who, now);
+    }
+
+    void resolveLanding(Player who, Instant now) {
+        Space space = board.space(who.position());
+        if (space.type() == SpaceType.GO_TO_JAIL) {
+            sendToJail(who);
+        }
+    }
+
+    void sendToJail(Player who) {
+        int from = who.position();
+        who.setPosition(Board.JAIL);
+        who.setInJail(true);
+        pendingDouble = false;
+        out.add(new Event.Moved(who.id(), from, Board.JAIL, false));
+        out.add(new Event.WentToJail(who.id()));
+    }
+
+    // ------------------------------------------------------------------ checks
+
+    private void requireCurrent(Player who) {
+        if (who != current()) {
+            throw new RejectedException("not your turn");
+        }
+    }
+
+    // ------------------------------------------------------------------ read-only accessors
+
+    public Board board() { return board; }
+
+    public Phase phase() { return phase; }
+
+    public Player current() { return players.get(currentIndex); }
+
+    public Player player(PlayerId id) {
+        for (Player p : players) {
+            if (p.id().equals(id)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    public List<Player> players() { return Collections.unmodifiableList(players); }
+
+    public Optional<Deed> deed(int spaceIndex) { return Optional.ofNullable(deeds.get(spaceIndex)); }
+
+    public Map<Integer, Deed> deeds() { return Collections.unmodifiableMap(deeds); }
+
+    public int bankHouses() { return bankHouses; }
+
+    public int bankHotels() { return bankHotels; }
+
+    public Instant turnDeadline() { return turnDeadline; }
+
+    public Optional<Instant> rollAllowedAt() { return Optional.ofNullable(rollAllowedAt); }
+
+    public PlayerId host() { return host; }
+
+    public int[] lastRoll() { return lastRoll.clone(); }
+
+    public boolean pendingDouble() { return pendingDouble; }
+
+    // ------------------------------------------------------------------ test hooks (package-private)
+
+    void testSetPosition(PlayerId id, int position) { player(id).setPosition(position); }
+
+    void testSetCash(PlayerId id, int cash) { player(id).setCash(cash); }
+
+    void testSetBankHouses(int n) { bankHouses = n; }
+
+    void testGiveDeed(int space, PlayerId owner, int buildings, boolean mortgaged) {
+        deeds.put(space, new Deed(owner, buildings, mortgaged, false));
+    }
+}
