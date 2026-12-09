@@ -76,6 +76,8 @@ public final class Game {
         switch (command) {
             case Command.Roll r -> roll(who, now);
             case Command.EndTurn e -> endTurn(who, now);
+            case Command.Buy b -> buy(who);
+            case Command.Pass p -> pass(who);
         }
         afterAccepted(who, now);
         return new Outcome(out);
@@ -182,7 +184,33 @@ public final class Game {
         Space space = board.space(who.position());
         if (space.type() == SpaceType.GO_TO_JAIL) {
             sendToJail(who);
+            return;
         }
+        if (space.isOwnable() && !deeds.containsKey(space.index())) {
+            phase = Phase.AWAITING_BUY;
+        }
+    }
+
+    // ------------------------------------------------------------------ buying (no auctions, spec §6.1)
+
+    private void buy(Player who) {
+        requireCurrent(who);
+        requirePhase(Phase.AWAITING_BUY);
+        Space space = board.space(who.position());
+        if (who.cash() < space.price()) {
+            throw new RejectedException("not enough cash");
+        }
+        who.addCash(-space.price());
+        deeds.put(space.index(), Deed.owned(who.id()));
+        phase = Phase.AWAITING_END;
+        out.add(new Event.Bought(who.id(), space.index(), space.price()));
+    }
+
+    private void pass(Player who) {
+        requireCurrent(who);
+        requirePhase(Phase.AWAITING_BUY);
+        phase = Phase.AWAITING_END;
+        out.add(new Event.Passed(who.id(), who.position()));
     }
 
     void sendToJail(Player who) {
@@ -199,6 +227,12 @@ public final class Game {
     private void requireCurrent(Player who) {
         if (who != current()) {
             throw new RejectedException("not your turn");
+        }
+    }
+
+    private void requirePhase(Phase expected) {
+        if (phase != expected) {
+            throw new RejectedException("you can't do that now");
         }
     }
 

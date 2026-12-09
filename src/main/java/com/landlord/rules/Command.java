@@ -6,4 +6,8 @@ public sealed interface Command {
     record Roll() implements Command { }
 
     record EndTurn() implements Command { }
+
+    record Buy() implements Command { }
+
+    record Pass() implements Command { }
 }

@@ -12,4 +12,8 @@ public sealed interface Event {
     record WentToJail(PlayerId player) implements Event { }
 
     record TurnEnded(PlayerId player) implements Event { }
+
+    record Bought(PlayerId player, int space, int price) implements Event { }
+
+    record Passed(PlayerId player, int space) implements Event { }
 }
