@@ -16,4 +16,14 @@ public sealed interface Event {
     record Bought(PlayerId player, int space, int price) implements Event { }
 
     record Passed(PlayerId player, int space) implements Event { }
+
+    record RentCalled(PlayerId owner, PlayerId lander, int space, int amount) implements Event { }
+
+    /** {@code creditor} is null for the bank. {@code raisedBy} lists what was sold or mortgaged automatically. */
+    record DebtPaid(PlayerId debtor, PlayerId creditor, int amount, boolean automatic,
+                    java.util.List<String> raisedBy) implements Event {
+        public DebtPaid {
+            raisedBy = java.util.List.copyOf(raisedBy);
+        }
+    }
 }

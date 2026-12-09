@@ -36,6 +36,10 @@ public final class Game {
     private boolean pendingDouble;
     private Instant turnDeadline;
     private Instant rollAllowedAt;
+    private RentWindow rentWindow;
+    private Debt debt;
+    private Phase phaseBeforeDebt;
+    private Instant landedAt;
 
     /** Events collected while handling the current command or tick. */
     private List<Event> out = new ArrayList<>();
@@ -78,6 +82,8 @@ public final class Game {
             case Command.EndTurn e -> endTurn(who, now);
             case Command.Buy b -> buy(who);
             case Command.Pass p -> pass(who);
+            case Command.CallRent c -> callRent(who, now);
+            case Command.PayDebt p -> payDebt(who, now);
         }
         afterAccepted(who, now);
         return new Outcome(out);
@@ -90,6 +96,9 @@ public final class Game {
     }
 
     private void afterAccepted(Player who, Instant now) {
+        if (debt != null && debt.debtor().equals(who.id())) {
+            debt = debt.withDeadline(now.plusSeconds(Rules.DEBT_SECONDS));
+        }
         if (who == current() && phase != Phase.GAME_OVER && !timerPaused()) {
             Instant reset = now.plusSeconds(Rules.TURN_SECONDS);
             if (reset.isAfter(turnDeadline)) {
@@ -98,8 +107,9 @@ public final class Game {
         }
     }
 
+    /** The turn timer stops while someone else's answer or payment is awaited (spec §5.7). */
     private boolean timerPaused() {
-        return false;
+        return debt != null;
     }
 
     // ------------------------------------------------------------------ turn flow
@@ -117,6 +127,8 @@ public final class Game {
         int d2 = dice.roll();
         lastRoll = new int[]{d1, d2};
         rollAllowedAt = null;
+        rentWindow = null; // uncalled rent is lost on the next roll
+        landedAt = now;
         pendingDouble = false;
         out.add(new Event.DiceRolled(who.id(), d1, d2));
         turnDeadline = now.plusSeconds(Rules.ANIMATION_ALLOWANCE_SECONDS + Rules.TURN_SECONDS);
@@ -161,7 +173,8 @@ public final class Game {
         doublesThisTurn = 0;
         pendingDouble = false;
         phase = Phase.AWAITING_ROLL;
-        turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
+        Instant startFrom = rollAllowedAt != null && rollAllowedAt.isAfter(now) ? rollAllowedAt : now;
+        turnDeadline = startFrom.plusSeconds(Rules.TURN_SECONDS);
         out.add(new Event.TurnStarted(current().id()));
     }
 
@@ -186,8 +199,84 @@ public final class Game {
             sendToJail(who);
             return;
         }
-        if (space.isOwnable() && !deeds.containsKey(space.index())) {
+        if (!space.isOwnable()) {
+            return;
+        }
+        Deed deed = deeds.get(space.index());
+        if (deed == null) {
             phase = Phase.AWAITING_BUY;
+        } else if (!deed.owner().equals(who.id()) && !deed.mortgaged() && player(deed.owner()).isActive()) {
+            int diceTotal = lastRoll[0] + lastRoll[1];
+            rentWindow = new RentWindow(deed.owner(), who.id(), space.index(), diceTotal);
+            Instant from = landedAt != null ? landedAt : now;
+            rollAllowedAt = from.plusSeconds(Rules.ROLL_COUNTDOWN_SECONDS);
+        }
+    }
+
+    // ------------------------------------------------------------------ rent and debts (spec §6.2)
+
+    private void callRent(Player who, Instant now) {
+        if (rentWindow == null || !rentWindow.owner().equals(who.id())) {
+            throw new RejectedException("there's no rent for you to call");
+        }
+        if (debt != null) {
+            throw new RejectedException("wait until the open payment is settled");
+        }
+        int amount = RentCalculator.rent(board, deeds, rentWindow.space(), rentWindow.diceTotal());
+        if (amount <= 0) {
+            throw new RejectedException("no rent is due");
+        }
+        RentWindow called = rentWindow;
+        rentWindow = null;
+        out.add(new Event.RentCalled(who.id(), called.lander(), called.space(), amount));
+        openDebt(called.lander(), who.id(), amount, "rent for " + board.space(called.space()).name(), now);
+    }
+
+    private void payDebt(Player who, Instant now) {
+        if (debt == null || !debt.debtor().equals(who.id())) {
+            throw new RejectedException("you don't owe anything");
+        }
+        if (who.cash() < debt.amount()) {
+            throw new RejectedException("not enough cash");
+        }
+        settleDebt(List.of(), false, now);
+    }
+
+    /**
+     * Pays {@code amount} from the debtor to the creditor (null = bank) at once if they have the cash,
+     * otherwise opens a {@link Debt} with a 30-second deadline. Returns true if paid at once.
+     */
+    boolean chargeOrOwe(PlayerId debtorId, PlayerId creditorId, int amount, String reason, Instant now) {
+        Player debtor = player(debtorId);
+        if (debtor.cash() >= amount) {
+            transfer(debtor, creditorId, amount);
+            return true;
+        }
+        openDebt(debtorId, creditorId, amount, reason, now);
+        return false;
+    }
+
+    private void openDebt(PlayerId debtorId, PlayerId creditorId, int amount, String reason, Instant now) {
+        debt = new Debt(debtorId, creditorId, amount, reason, now.plusSeconds(Rules.DEBT_SECONDS));
+        phaseBeforeDebt = phase;
+        phase = Phase.DEBT_DUE;
+    }
+
+    /** Pays the open debt from the debtor's cash (which must cover it) and resumes play. */
+    void settleDebt(List<String> raisedBy, boolean automatic, Instant now) {
+        Debt d = debt;
+        transfer(player(d.debtor()), d.creditor(), d.amount());
+        debt = null;
+        phase = phaseBeforeDebt;
+        phaseBeforeDebt = null;
+        turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
+        out.add(new Event.DebtPaid(d.debtor(), d.creditor(), d.amount(), automatic, raisedBy));
+    }
+
+    private void transfer(Player from, PlayerId toOrBank, int amount) {
+        from.addCash(-amount);
+        if (toOrBank != null) {
+            player(toOrBank).addCash(amount);
         }
     }
 
@@ -272,6 +361,10 @@ public final class Game {
     public int[] lastRoll() { return lastRoll.clone(); }
 
     public boolean pendingDouble() { return pendingDouble; }
+
+    public Optional<RentWindow> rentWindow() { return Optional.ofNullable(rentWindow); }
+
+    public Optional<Debt> debt() { return Optional.ofNullable(debt); }
 
     // ------------------------------------------------------------------ test hooks (package-private)
 

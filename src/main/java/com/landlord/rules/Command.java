@@ -10,4 +10,8 @@ public sealed interface Command {
     record Buy() implements Command { }
 
     record Pass() implements Command { }
+
+    record CallRent() implements Command { }
+
+    record PayDebt() implements Command { }
 }
