@@ -170,6 +170,7 @@ public final class Game {
         debtor.setStatus(PlayerStatus.BANKRUPT);
         eliminated.add(debtor.id());
         out.add(new Event.Bankrupt(debtor.id(), creditorId));
+        passHostFrom(debtor);
 
         clearOpenBusiness(debtor.id(), now);
 
@@ -290,22 +291,28 @@ public final class Game {
         clearOpenBusiness(target.id(), now);
         returnAssetsToBank(target, now);
         out.add(new Event.PlayerRemoved(target.id()));
-        if (target.id().equals(host)) {
-            int n = players.size();
-            int at = players.indexOf(target);
-            for (int step = 1; step < n; step++) {
-                Player next = players.get((at + step) % n);
-                if (next.isActive()) {
-                    host = next.id();
-                    out.add(new Event.HostChanged(host));
-                    break;
-                }
-            }
-        }
+        passHostFrom(target);
         if (activeCount() <= 1) {
             endWithLastStanding();
         } else if (wasCurrent) {
             advanceTurn(now);
+        }
+    }
+
+    /** A host who leaves play hands the role to the next active player in turn order. */
+    private void passHostFrom(Player gone) {
+        if (!gone.id().equals(host)) {
+            return;
+        }
+        int n = players.size();
+        int at = players.indexOf(gone);
+        for (int step = 1; step < n; step++) {
+            Player next = players.get((at + step) % n);
+            if (next.isActive()) {
+                host = next.id();
+                out.add(new Event.HostChanged(host));
+                return;
+            }
         }
     }
 
@@ -420,8 +427,7 @@ public final class Game {
 
     private void roll(Player who, Instant now) {
         requireCurrent(who);
-        boolean rollAgain = phase == Phase.AWAITING_END && pendingDouble;
-        if (phase != Phase.AWAITING_ROLL && !rollAgain) {
+        if (!mayRoll(who)) {
             throw new RejectedException("you can't roll now");
         }
         if (rollAllowedAt != null && now.isBefore(rollAllowedAt)) {
@@ -925,8 +931,7 @@ public final class Game {
 
     private void proposeTrade(Player who, PlayerId partnerId, Terms terms, Instant now) {
         requireCurrent(who);
-        boolean owing = phase == Phase.DEBT_DUE && debt.debtor().equals(who.id());
-        if (phase != Phase.AWAITING_ROLL && phase != Phase.AWAITING_END && !owing) {
+        if (!mayProposeTrade(who)) {
             throw new RejectedException("you can't trade now");
         }
         Player partner = player(partnerId);
@@ -1074,11 +1079,119 @@ public final class Game {
 
     /** Selling and mortgaging: on your own turn, or any time while you owe money (spec §6.2). */
     private void requireMayManageProperty(Player who) {
-        boolean owing = debt != null && debt.debtor().equals(who.id());
-        boolean ownTurn = who == current() && (phase == Phase.AWAITING_ROLL || phase == Phase.AWAITING_END);
-        if (!owing && !ownTurn) {
+        if (!mayManageProperty(who)) {
             throw new RejectedException("you can't do that now");
         }
+    }
+
+    // ------------------------------------------------------------------ shared checks (apply and legalActions)
+
+    private boolean isOwing(Player who) {
+        return debt != null && debt.debtor().equals(who.id());
+    }
+
+    /** Own turn between actions: rolling, building, paying off. */
+    private boolean inOwnTurnPause(Player who) {
+        return who == current() && (phase == Phase.AWAITING_ROLL || phase == Phase.AWAITING_END);
+    }
+
+    private boolean mayManageProperty(Player who) {
+        return isOwing(who) || inOwnTurnPause(who);
+    }
+
+    private boolean mayRoll(Player who) {
+        return who == current() && (phase == Phase.AWAITING_ROLL || (phase == Phase.AWAITING_END && pendingDouble));
+    }
+
+    private boolean mayProposeTrade(Player who) {
+        return who == current() && (inOwnTurnPause(who) || (phase == Phase.DEBT_DUE && isOwing(who)));
+    }
+
+    private boolean mayCallRent(Player who) {
+        return rentWindow != null && rentWindow.owner().equals(who.id()) && debt == null
+                && RentCalculator.rent(board, deeds, rentWindow.space(), rentWindow.diceTotal()) > 0;
+    }
+
+    private boolean jailedBeforeRoll(Player who) {
+        return who == current() && who.inJail() && phase == Phase.AWAITING_ROLL;
+    }
+
+    private boolean canMortgage(Player who, int space) {
+        Deed d = deeds.get(space);
+        return d != null && d.owner().equals(who.id()) && !d.mortgaged()
+                && !Buildings.groupHasBuildings(board, deeds, board.space(space).group());
+    }
+
+    /** One more building on {@code space} is allowed, supplied by the bank and affordable. */
+    private boolean canBuildOne(Player who, int space) {
+        if (!Buildings.canAddOne(board, deeds, space, who.id())) {
+            return false;
+        }
+        boolean hotelStep = deeds.get(space).buildings() == 4;
+        boolean supplied = hotelStep ? bankHotels > 0 : bankHouses > 0;
+        return supplied && who.cash() >= board.space(space).houseCost();
+    }
+
+    /** What {@code id} may do right now (spec §4.2 buttons). */
+    public LegalActions legalActions(PlayerId id, Instant now) {
+        Player me = player(id);
+        if (me == null || !me.isActive() || phase == Phase.GAME_OVER) {
+            return LegalActions.none(turnDeadline);
+        }
+        boolean canRoll = mayRoll(me);
+        Optional<Instant> countdown = canRoll && rollAllowedAt != null && rollAllowedAt.isAfter(now)
+                ? Optional.of(rollAllowedAt) : Optional.empty();
+        boolean canBuy = me == current() && phase == Phase.AWAITING_BUY;
+        boolean canTrade = mayProposeTrade(me);
+        java.util.Set<PlayerId> partners = new java.util.HashSet<>();
+        java.util.Set<Integer> tradeable = new java.util.TreeSet<>();
+        if (canTrade) {
+            players.stream().filter(o -> o.isActive() && o != me).forEach(o -> partners.add(o.id()));
+            deeds.forEach((space, d) -> {
+                if (player(d.owner()).isActive()
+                        && !Buildings.groupHasBuildings(board, deeds, board.space(space).group())) {
+                    tradeable.add(space);
+                }
+            });
+        }
+        java.util.Set<Integer> buildable = new java.util.TreeSet<>();
+        java.util.Set<Integer> mortgageable = new java.util.TreeSet<>();
+        java.util.Set<Integer> payOffable = new java.util.TreeSet<>();
+        boolean manage = mayManageProperty(me);
+        for (Map.Entry<Integer, Deed> e : deeds.entrySet()) {
+            int space = e.getKey();
+            if (!e.getValue().owner().equals(id)) {
+                continue;
+            }
+            if (inOwnTurnPause(me) && canBuildOne(me, space)) {
+                buildable.add(space);
+            }
+            if (manage && canMortgage(me, space)) {
+                mortgageable.add(space);
+            }
+            if (inOwnTurnPause(me) && e.getValue().mortgaged() && me.cash() >= payOffCost(space)) {
+                payOffable.add(space);
+            }
+        }
+        boolean isHost = id.equals(host);
+        java.util.Set<PlayerId> removable = new java.util.HashSet<>();
+        if (isHost) {
+            players.stream().filter(o -> o.isActive() && o != me).forEach(o -> removable.add(o.id()));
+        }
+        return new LegalActions(
+                canRoll, countdown, canRoll && phase == Phase.AWAITING_END,
+                me == current() && phase == Phase.AWAITING_END && !pendingDouble,
+                canBuy, canBuy && me.cash() >= board.space(me.position()).price(), canBuy,
+                mayCallRent(me), isOwing(me) && me.cash() >= debt.amount(), canTrade,
+                partners, tradeable,
+                trade != null && trade.awaiting().equals(id), canAcceptTrade(id),
+                buildable, manage ? Buildings.sellableSpaces(board, deeds, id) : java.util.Set.of(),
+                mortgageable, payOffable,
+                jailedBeforeRoll(me) && me.cash() >= Rules.JAIL_FINE,
+                jailedBeforeRoll(me) && !me.jailCards().isEmpty(),
+                debt == null ? pendingMortgageDecisions(id) : java.util.Set.of(),
+                isHost, isHost && !timerPaused(), removable, isHost,
+                turnDeadline, isOwing(me) ? Optional.of(debt.deadline()) : Optional.empty());
     }
 
     private void transfer(Player from, PlayerId toOrBank, int amount) {
@@ -1222,7 +1335,7 @@ public final class Game {
 
     private void requireJailedBeforeRoll(Player who) {
         requireCurrent(who);
-        if (!who.inJail() || phase != Phase.AWAITING_ROLL) {
+        if (!jailedBeforeRoll(who)) {
             throw new RejectedException("you can only do that in jail, before rolling");
         }
     }
