@@ -40,6 +40,9 @@ public final class Game {
     private Debt debt;
     private Phase phaseBeforeDebt;
     private Instant landedAt;
+    /** Transferred mortgaged properties awaiting the new owner's choice: space -> deadline (spec §6.5). */
+    private final Map<Integer, Instant> mortgageDecisions = new java.util.TreeMap<>();
+    private Phase phaseBeforeDecision;
 
     /** Events collected while handling the current command or tick. */
     private List<Event> out = new ArrayList<>();
@@ -93,6 +96,12 @@ public final class Game {
                 requireMayManageProperty(who);
                 sellGroup(who, s.group());
             }
+            case Command.Mortgage m -> {
+                requireMayManageProperty(who);
+                mortgage(who, m.space());
+            }
+            case Command.PayOffMortgage m -> payOffMortgage(who, m.space());
+            case Command.DecideTransferredMortgage d -> decideTransferred(who, d.space(), d.payOffNow(), now);
         }
         afterAccepted(who, now);
         return new Outcome(out);
@@ -101,6 +110,9 @@ public final class Game {
     /** Handles timeouts. Called by the session layer about once a second. */
     public Outcome tick(Instant now) {
         out = new ArrayList<>();
+        if (phase != Phase.GAME_OVER) {
+            expireMortgageDecisions(now);
+        }
         return new Outcome(out);
     }
 
@@ -118,7 +130,7 @@ public final class Game {
 
     /** The turn timer stops while someone else's answer or payment is awaited (spec §5.7). */
     private boolean timerPaused() {
-        return debt != null;
+        return debt != null || !mortgageDecisions.isEmpty();
     }
 
     // ------------------------------------------------------------------ turn flow
@@ -442,6 +454,130 @@ public final class Game {
         return refund;
     }
 
+    // ------------------------------------------------------------------ mortgages (spec §5.5, §6.5)
+
+    private void mortgage(Player who, int space) {
+        Deed d = deeds.get(space);
+        if (d == null || !d.owner().equals(who.id())) {
+            throw new RejectedException("that isn't your property");
+        }
+        if (d.mortgaged()) {
+            throw new RejectedException("it's already mortgaged");
+        }
+        Space s = board.space(space);
+        if (Buildings.groupHasBuildings(board, deeds, s.group())) {
+            throw new RejectedException("sell the buildings on this group first");
+        }
+        deeds.put(space, d.withMortgaged(true));
+        who.addCash(s.mortgageValue());
+        out.add(new Event.Mortgaged(who.id(), space, s.mortgageValue()));
+    }
+
+    private void payOffMortgage(Player who, int space) {
+        if (who != current() || (phase != Phase.AWAITING_ROLL && phase != Phase.AWAITING_END)) {
+            throw new RejectedException("you can pay off a mortgage only on your turn");
+        }
+        Deed d = deeds.get(space);
+        if (d == null || !d.owner().equals(who.id()) || !d.mortgaged()) {
+            throw new RejectedException("that isn't one of your mortgaged properties");
+        }
+        int cost = payOffCost(space);
+        if (who.cash() < cost) {
+            throw new RejectedException("not enough cash");
+        }
+        who.addCash(-cost);
+        deeds.put(space, d.withMortgaged(false));
+        out.add(new Event.MortgagePaidOff(who.id(), space, cost));
+    }
+
+    /** The cost to pay off a mortgage now: the mortgage amount, plus 10% unless at par. */
+    public int payOffCost(int space) {
+        Deed d = deeds.get(space);
+        int value = board.space(space).mortgageValue();
+        return d != null && d.payOffAtPar() ? value : value + tenPercent(value);
+    }
+
+    static int tenPercent(int value) {
+        return (value + 9) / 10;
+    }
+
+    /**
+     * Moves a deed to a new owner. A mortgaged deed charges the new owner the 10% fee and lets them
+     * choose, within 30 seconds, to pay it off at par (spec §6.5).
+     */
+    void transferDeed(int space, PlayerId to, Instant now) {
+        Deed d = deeds.get(space);
+        deeds.put(space, d.withOwner(to));
+        if (!d.mortgaged()) {
+            return;
+        }
+        deeds.put(space, deeds.get(space).withPayOffAtPar(true));
+        if (mortgageDecisions.isEmpty()) {
+            phaseBeforeDecision = phase;
+        }
+        mortgageDecisions.put(space, now.plusSeconds(Rules.DECISION_SECONDS));
+        phase = Phase.MORTGAGE_DECISION;
+        int fee = tenPercent(board.space(space).mortgageValue());
+        out.add(new Event.MortgageTransferFee(to, space, fee));
+        chargeOrOwe(to, null, fee, "10% fee on " + board.space(space).name(), now);
+    }
+
+    private void decideTransferred(Player who, int space, boolean payOffNow, Instant now) {
+        Deed d = deeds.get(space);
+        if (!mortgageDecisions.containsKey(space) || d == null || !d.owner().equals(who.id())) {
+            throw new RejectedException("there's no decision for you to make");
+        }
+        if (debt != null) {
+            throw new RejectedException("wait until the open payment is settled");
+        }
+        if (payOffNow) {
+            int cost = board.space(space).mortgageValue();
+            if (who.cash() < cost) {
+                throw new RejectedException("not enough cash");
+            }
+            who.addCash(-cost);
+            deeds.put(space, d.withMortgaged(false));
+            out.add(new Event.MortgagePaidOff(who.id(), space, cost));
+        } else {
+            deeds.put(space, d.withPayOffAtPar(false));
+        }
+        resolveDecision(space, now);
+    }
+
+    private void expireMortgageDecisions(Instant now) {
+        if (debt != null) {
+            return;
+        }
+        for (Map.Entry<Integer, Instant> e : List.copyOf(mortgageDecisions.entrySet())) {
+            if (now.isAfter(e.getValue())) {
+                Deed d = deeds.get(e.getKey());
+                if (d != null) {
+                    deeds.put(e.getKey(), d.withPayOffAtPar(false));
+                }
+                resolveDecision(e.getKey(), now);
+            }
+        }
+    }
+
+    private void resolveDecision(int space, Instant now) {
+        mortgageDecisions.remove(space);
+        if (mortgageDecisions.isEmpty()) {
+            phase = phaseBeforeDecision;
+            phaseBeforeDecision = null;
+            turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
+        }
+    }
+
+    public java.util.Set<Integer> pendingMortgageDecisions(PlayerId owner) {
+        java.util.Set<Integer> result = new java.util.TreeSet<>();
+        for (Integer space : mortgageDecisions.keySet()) {
+            if (deeds.get(space).owner().equals(owner)) {
+                result.add(space);
+            }
+        }
+        return result;
+    }
+
     /** Selling and mortgaging: on your own turn, or any time while you owe money (spec §6.2). */
     private void requireMayManageProperty(Player who) {
         boolean owing = debt != null && debt.debtor().equals(who.id());
@@ -553,6 +689,13 @@ public final class Game {
     void testSetBankHouses(int n) { bankHouses = n; }
 
     void testSetBankHotels(int n) { bankHotels = n; }
+
+    void testSetCurrent(PlayerId id) { currentIndex = players.indexOf(player(id)); }
+
+    void transferDeedForTest(int space, PlayerId to, Instant now) {
+        out = new ArrayList<>();
+        transferDeed(space, to, now);
+    }
 
     void testGiveDeed(int space, PlayerId owner, int buildings, boolean mortgaged) {
         deeds.put(space, new Deed(owner, buildings, mortgaged, false));

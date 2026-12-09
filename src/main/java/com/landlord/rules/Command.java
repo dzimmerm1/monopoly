@@ -25,4 +25,11 @@ public sealed interface Command {
     record SellBuilding(int space) implements Command { }
 
     record SellGroup(ColorGroup group) implements Command { }
+
+    record Mortgage(int space) implements Command { }
+
+    record PayOffMortgage(int space) implements Command { }
+
+    /** After receiving a mortgaged property: pay it off now at par, or keep it mortgaged (spec §6.5). */
+    record DecideTransferredMortgage(int space, boolean payOffNow) implements Command { }
 }
