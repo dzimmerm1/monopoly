@@ -24,6 +24,8 @@ public final class Game {
     private final Board board;
     private final Dice dice;
     private final Map<DeckType, Deque<Card>> decks = new EnumMap<>(DeckType.class);
+    /** Jail cards taken out of their decks while players hold them. */
+    private final Map<DeckType, Deque<Card>> jailCardsHeld = new EnumMap<>(DeckType.class);
     private final List<Player> players = new ArrayList<>();
     private final Map<Integer, Deed> deeds = new HashMap<>();
     private PlayerId host;
@@ -38,6 +40,7 @@ public final class Game {
     private Instant rollAllowedAt;
     private RentWindow rentWindow;
     private Debt debt;
+    private final Deque<Debt> queuedDebts = new ArrayDeque<>();
     private Phase phaseBeforeDebt;
     private Instant landedAt;
     /** Transferred mortgaged properties awaiting the new owner's choice: space -> deadline (spec §6.5). */
@@ -102,6 +105,8 @@ public final class Game {
             }
             case Command.PayOffMortgage m -> payOffMortgage(who, m.space());
             case Command.DecideTransferredMortgage d -> decideTransferred(who, d.space(), d.payOffNow(), now);
+            case Command.PayJailFine j -> payJailFine(who);
+            case Command.UseJailCard j -> useJailCard(who);
         }
         afterAccepted(who, now);
         return new Outcome(out);
@@ -153,6 +158,10 @@ public final class Game {
         pendingDouble = false;
         out.add(new Event.DiceRolled(who.id(), d1, d2));
         turnDeadline = now.plusSeconds(Rules.ANIMATION_ALLOWANCE_SECONDS + Rules.TURN_SECONDS);
+        if (who.inJail()) {
+            rollFromJail(who, d1, d2, now);
+            return;
+        }
         boolean isDouble = d1 == d2;
         if (isDouble) {
             doublesThisTurn++;
@@ -168,6 +177,8 @@ public final class Game {
             pendingDouble = true;
         }
     }
+
+    // pendingDouble is cleared by sendToJail, so going to jail by any route ends the doubles.
 
     private void endTurn(Player who, Instant now) {
         requireCurrent(who);
@@ -216,16 +227,34 @@ public final class Game {
 
     void resolveLanding(Player who, Instant now) {
         Space space = board.space(who.position());
-        if (space.type() == SpaceType.GO_TO_JAIL) {
-            sendToJail(who);
-            return;
-        }
-        if (!space.isOwnable()) {
-            return;
+        switch (space.type()) {
+            case GO_TO_JAIL -> {
+                sendToJail(who);
+                return;
+            }
+            case TAX -> {
+                if (chargeOrOwe(who.id(), null, space.tax(), space.name(), now)) {
+                    out.add(new Event.TaxPaid(who.id(), space.tax()));
+                }
+                return;
+            }
+            case MARKET_DAY -> {
+                drawCard(who, DeckType.MARKET_DAY, now);
+                return;
+            }
+            case TOWN_HALL -> {
+                drawCard(who, DeckType.TOWN_HALL, now);
+                return;
+            }
+            default -> {
+                if (!space.isOwnable()) {
+                    return;
+                }
+            }
         }
         Deed deed = deeds.get(space.index());
         if (deed == null) {
-            phase = Phase.AWAITING_BUY;
+            setPhase(Phase.AWAITING_BUY);
         } else if (!deed.owner().equals(who.id()) && !deed.mortgaged() && player(deed.owner()).isActive()) {
             int diceTotal = lastRoll[0] + lastRoll[1];
             rentWindow = new RentWindow(deed.owner(), who.id(), space.index(), diceTotal);
@@ -250,7 +279,8 @@ public final class Game {
         RentWindow called = rentWindow;
         rentWindow = null;
         out.add(new Event.RentCalled(who.id(), called.lander(), called.space(), amount));
-        openDebt(called.lander(), who.id(), amount, "rent for " + board.space(called.space()).name(), now);
+        openDebt(new Debt(called.lander(), who.id(), amount, "rent for " + board.space(called.space()).name(),
+                now.plusSeconds(Rules.DEBT_SECONDS), 0));
     }
 
     private void payDebt(Player who, Instant now) {
@@ -269,16 +299,21 @@ public final class Game {
      */
     boolean chargeOrOwe(PlayerId debtorId, PlayerId creditorId, int amount, String reason, Instant now) {
         Player debtor = player(debtorId);
-        if (debtor.cash() >= amount) {
+        if (debt == null && debtor.cash() >= amount) {
             transfer(debtor, creditorId, amount);
             return true;
         }
-        openDebt(debtorId, creditorId, amount, reason, now);
+        openDebt(new Debt(debtorId, creditorId, amount, reason, now.plusSeconds(Rules.DEBT_SECONDS), 0));
         return false;
     }
 
-    private void openDebt(PlayerId debtorId, PlayerId creditorId, int amount, String reason, Instant now) {
-        debt = new Debt(debtorId, creditorId, amount, reason, now.plusSeconds(Rules.DEBT_SECONDS));
+    /** Opens the debt, or queues it behind the open one. Only one debt is open at a time. */
+    void openDebt(Debt d) {
+        if (debt != null) {
+            queuedDebts.add(d);
+            return;
+        }
+        debt = d;
         phaseBeforeDebt = phase;
         phase = Phase.DEBT_DUE;
     }
@@ -287,11 +322,37 @@ public final class Game {
     void settleDebt(List<String> raisedBy, boolean automatic, Instant now) {
         Debt d = debt;
         transfer(player(d.debtor()), d.creditor(), d.amount());
+        out.add(new Event.DebtPaid(d.debtor(), d.creditor(), d.amount(), automatic, raisedBy));
+        if (d.payoutEach() > 0) {
+            for (Player other : players) {
+                if (other.isActive() && !other.id().equals(d.debtor())) {
+                    other.addCash(d.payoutEach());
+                }
+            }
+        }
+        closeDebt(now);
+    }
+
+    /** Clears the open debt and opens the next queued one, or resumes play. */
+    void closeDebt(Instant now) {
         debt = null;
+        Debt next = queuedDebts.poll();
+        if (next != null) {
+            debt = next.withDeadline(now.plusSeconds(Rules.DEBT_SECONDS));
+            return;
+        }
         phase = phaseBeforeDebt;
         phaseBeforeDebt = null;
         turnDeadline = now.plusSeconds(Rules.TURN_SECONDS);
-        out.add(new Event.DebtPaid(d.debtor(), d.creditor(), d.amount(), automatic, raisedBy));
+    }
+
+    /** Sets the phase play will be in, deferring it until an open debt is settled. */
+    private void setPhase(Phase p) {
+        if (debt != null) {
+            phaseBeforeDebt = p;
+        } else {
+            phase = p;
+        }
     }
 
     // ------------------------------------------------------------------ building and selling (spec §5.6, §6.4)
@@ -616,6 +677,123 @@ public final class Game {
         out.add(new Event.Passed(who.id(), who.position()));
     }
 
+    // ------------------------------------------------------------------ cards (spec §6.8)
+
+    private void drawCard(Player who, DeckType deckType, Instant now) {
+        Deque<Card> deck = decks.get(deckType);
+        Card card = deck.pollFirst();
+        if (card == null) {
+            return; // every card is out as a kept jail card; nothing to draw
+        }
+        out.add(new Event.CardDrawn(who.id(), deckType, card.number(), card.text()));
+        if (card.action() instanceof CardAction.JailFree) {
+            who.jailCardsMutable().add(deckType);
+            jailCardsHeld.computeIfAbsent(deckType, k -> new ArrayDeque<>()).add(card);
+            return;
+        }
+        deck.addLast(card);
+        switch (card.action()) {
+            case CardAction.MoveTo m -> moveBy(who, Math.floorMod(m.index() - who.position(), Board.SIZE), now);
+            case CardAction.MoveToNearest m -> {
+                int target = board.nextOfType(who.position(), m.type());
+                moveBy(who, Math.floorMod(target - who.position(), Board.SIZE), now);
+            }
+            case CardAction.MoveBy m -> moveBy(who, m.steps(), now);
+            case CardAction.Collect c -> who.addCash(c.amount());
+            case CardAction.Pay p -> chargeOrOwe(who.id(), null, p.amount(), "card", now);
+            case CardAction.PayEachPlayer p -> payEachPlayer(who, p.amount(), now);
+            case CardAction.CollectFromEachPlayer c -> {
+                for (Player other : players) {
+                    if (other.isActive() && other != who) {
+                        chargeOrOwe(other.id(), who.id(), c.amount(), "card", now);
+                    }
+                }
+            }
+            case CardAction.Repairs r -> {
+                int cost = 0;
+                for (Deed d : deeds.values()) {
+                    if (d.owner().equals(who.id())) {
+                        cost += d.hasHotel() ? r.perHotel() : d.buildings() * r.perHouse();
+                    }
+                }
+                if (cost > 0) {
+                    chargeOrOwe(who.id(), null, cost, "repairs", now);
+                }
+            }
+            case CardAction.GoToJail g -> sendToJail(who);
+            case CardAction.JailFree j -> throw new IllegalStateException("handled above");
+        }
+    }
+
+    private void payEachPlayer(Player who, int each, Instant now) {
+        List<Player> others = players.stream().filter(o -> o.isActive() && o != who).toList();
+        int total = each * others.size();
+        if (debt == null && who.cash() >= total) {
+            for (Player o : others) {
+                transfer(who, o.id(), each);
+            }
+            return;
+        }
+        // Spec §6.8: if it can't be paid, the whole amount is owed to the bank, which pays the others once paid.
+        openDebt(new Debt(who.id(), null, total, "card", now.plusSeconds(Rules.DEBT_SECONDS), each));
+    }
+
+    /** Returns a used or surrendered jail card to the bottom of its deck. */
+    void returnJailCard(Player who, DeckType deckType) {
+        who.jailCardsMutable().remove(deckType);
+        Card card = jailCardsHeld.get(deckType).poll();
+        decks.get(deckType).addLast(card);
+    }
+
+    // ------------------------------------------------------------------ jail (spec §6.6)
+
+    private void rollFromJail(Player who, int d1, int d2, Instant now) {
+        phase = Phase.AWAITING_END;
+        if (d1 == d2) {
+            who.setInJail(false);
+            out.add(new Event.LeftJail(who.id(), "doubles"));
+            moveBy(who, d1 + d2, now);
+            return;
+        }
+        who.addJailTry();
+        if (who.jailTries() < Rules.MAX_JAIL_TRIES) {
+            return;
+        }
+        who.setInJail(false);
+        out.add(new Event.LeftJail(who.id(), "paid after 3 tries"));
+        chargeOrOwe(who.id(), null, Rules.JAIL_FINE, "jail fine", now);
+        moveBy(who, d1 + d2, now);
+    }
+
+    private void payJailFine(Player who) {
+        requireJailedBeforeRoll(who);
+        if (who.cash() < Rules.JAIL_FINE) {
+            throw new RejectedException("not enough cash");
+        }
+        who.addCash(-Rules.JAIL_FINE);
+        who.setInJail(false);
+        out.add(new Event.LeftJail(who.id(), "paid"));
+    }
+
+    private void useJailCard(Player who) {
+        requireJailedBeforeRoll(who);
+        if (who.jailCards().isEmpty()) {
+            throw new RejectedException("you don't have a get out of jail free card");
+        }
+        DeckType deckType = who.jailCards().get(0);
+        returnJailCard(who, deckType);
+        who.setInJail(false);
+        out.add(new Event.JailCardUsed(who.id(), deckType));
+        out.add(new Event.LeftJail(who.id(), "card"));
+    }
+
+    private void requireJailedBeforeRoll(Player who) {
+        requireCurrent(who);
+        if (!who.inJail() || phase != Phase.AWAITING_ROLL) {
+            throw new RejectedException("you can only do that in jail, before rolling");
+        }
+    }
+
     void sendToJail(Player who) {
         int from = who.position();
         who.setPosition(Board.JAIL);
@@ -691,6 +869,20 @@ public final class Game {
     void testSetBankHotels(int n) { bankHotels = n; }
 
     void testSetCurrent(PlayerId id) { currentIndex = players.indexOf(player(id)); }
+
+    void testPutCardOnTop(DeckType deckType, int number) {
+        Deque<Card> deck = decks.get(deckType);
+        Card card = deck.stream().filter(c -> c.number() == number).findFirst().orElseThrow();
+        deck.remove(card);
+        deck.addFirst(card);
+    }
+
+    List<Card> testDeck(DeckType deckType) { return List.copyOf(decks.get(deckType)); }
+
+    void testJail(PlayerId id) {
+        player(id).setPosition(Board.JAIL);
+        player(id).setInJail(true);
+    }
 
     void transferDeedForTest(int space, PlayerId to, Instant now) {
         out = new ArrayList<>();

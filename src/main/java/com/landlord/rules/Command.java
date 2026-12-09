@@ -32,4 +32,8 @@ public sealed interface Command {
 
     /** After receiving a mortgaged property: pay it off now at par, or keep it mortgaged (spec §6.5). */
     record DecideTransferredMortgage(int space, boolean payOffNow) implements Command { }
+
+    record PayJailFine() implements Command { }
+
+    record UseJailCard() implements Command { }
 }

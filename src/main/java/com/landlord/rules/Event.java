@@ -27,6 +27,14 @@ public sealed interface Event {
 
     record MortgageTransferFee(PlayerId player, int space, int fee) implements Event { }
 
+    record CardDrawn(PlayerId player, DeckType deck, int number, String text) implements Event { }
+
+    record TaxPaid(PlayerId player, int amount) implements Event { }
+
+    record LeftJail(PlayerId player, String how) implements Event { }
+
+    record JailCardUsed(PlayerId player, DeckType deck) implements Event { }
+
     record RentCalled(PlayerId owner, PlayerId lander, int space, int amount) implements Event { }
 
     /** {@code creditor} is null for the bank. {@code raisedBy} lists what was sold or mortgaged automatically. */
