@@ -146,6 +146,7 @@ class NoticesTest {
         assertThat(text(new Event.TradeOpened(DEAN, SAM))).isEqualTo("Dean and Sam are trading.");
         assertThat(text(new Event.TradeDeclined(SAM, false))).isEqualTo("Sam declined the trade.");
         assertThat(text(new Event.TradeDeclined(SAM, true))).isEqualTo("The trade offer to Sam expired.");
+        assertThat(text(new Event.TradeCancelled(DEAN, SAM))).isEqualTo("The trade between Dean and Sam was cancelled.");
         assertNoNotice(new Event.TradeCountered(SAM));
     }
 

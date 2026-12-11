@@ -165,4 +165,81 @@ class TradeTest {
         assertThatThrownBy(() -> g.apply(p(1), new Command.ProposeTrade(p(1), STRASBURG_FOR_LITITZ), T0))
                 .isInstanceOf(RejectedException.class);
     }
+
+    // ------------------------------------------------------------------ ruling R11: an unfunded offer is cancelled
+
+    /**
+     * Review Focus 1, in normal play: the trader offers $1200, then pays rent that a third player calls during
+     * the trade. The offer is cancelled at once, so the partner's Accept never turns off and nobody is told why.
+     */
+    @Test
+    void traderPayingRentBelowOfferCancelsTrade() {
+        Game g = GameFixture.game(3, 4, 5);                    // p1 rolls 9: Strasburg
+        g.testGiveDeed(6, p(3), 5, false);
+        g.testGiveDeed(8, p(3), 5, false);
+        g.testGiveDeed(9, p(3), 5, false);                     // hotel rent 510
+        g.apply(p(1), new Command.Roll(), T0);
+        Terms gift = new Terms(Set.of(), Set.of(), 1200, 0, List.of(), List.of());
+        g.apply(p(1), new Command.ProposeTrade(p(2), gift), at(1));
+        assertThat(g.legalActions(p(2), at(1)).canAcceptTrade()).isTrue();
+
+        Outcome called = g.apply(p(3), new Command.CallRent(), at(2));
+        assertThat(called.events()).noneMatch(e -> e instanceof Event.TradeCancelled);
+        assertThat(g.trade()).isPresent();
+        assertThat(g.legalActions(p(2), at(2)).canAcceptTrade()).isTrue();
+
+        Outcome paid = g.apply(p(1), new Command.PayDebt(), at(3));
+
+        assertThat(g.player(p(1)).cash()).isEqualTo(990);
+        assertThat(paid.events()).containsSubsequence(
+                new Event.DebtPaid(p(1), p(3), 510, false, List.of()), new Event.TradeCancelled(p(1), p(2)));
+        assertThat(g.trade()).isEmpty();
+        assertThat(g.phase()).isEqualTo(Phase.AWAITING_END);
+        assertThat(g.player(p(2)).cash()).isEqualTo(1500);
+    }
+
+    /** The reverse: after Sam's counter, Sam's cash drops below what he offers; Dean is never told Sam is short. */
+    @Test
+    void counterOffererShortCancelsOnTick() {
+        Game g = twoOwners();
+        g.apply(p(1), new Command.ProposeTrade(p(2), STRASBURG_FOR_LITITZ), T0);
+        Terms samPays300 = new Terms(Set.of(9), Set.of(), 0, 300, List.of(), List.of());
+        g.apply(p(2), new Command.CounterTrade(samPays300), at(1));
+        g.testSetCash(p(2), 100);
+
+        Outcome out = g.tick(at(2));
+
+        assertThat(out.events()).containsExactly(new Event.TradeCancelled(p(1), p(2)));
+        assertThat(g.trade()).isEmpty();
+        assertThat(g.phase()).isEqualTo(Phase.AWAITING_ROLL);
+    }
+
+    /** If the offerer is short when the answer comes, accepting cancels the trade instead of refusing with a reason. */
+    @Test
+    void acceptingAnUnfundedOfferCancelsIt() {
+        Game g = twoOwners();
+        g.apply(p(1), new Command.ProposeTrade(p(2), STRASBURG_FOR_LITITZ), T0);
+        Terms samPays300 = new Terms(Set.of(9), Set.of(), 0, 300, List.of(), List.of());
+        g.apply(p(2), new Command.CounterTrade(samPays300), at(1));
+        g.testSetCash(p(2), 100);
+
+        assertThat(g.legalActions(p(1), at(2)).canAcceptTrade()).isTrue();   // depends on Dean's cash only
+        Outcome out = g.apply(p(1), new Command.AcceptTrade(), at(2));
+
+        assertThat(out.events()).containsExactly(new Event.TradeCancelled(p(1), p(2)));
+        assertThat(g.deed(9).orElseThrow().owner()).isEqualTo(p(1));
+        assertThat(g.player(p(1)).cash()).isEqualTo(1500);
+        assertThat(g.player(p(2)).cash()).isEqualTo(100);
+    }
+
+    /** The one being asked may be short (spec §5.4): only their own Accept is blocked, and the offer stays open. */
+    @Test
+    void answererShortKeepsTheOfferOpen() {
+        Game g = twoOwners();
+        Terms ask = new Terms(Set.of(9), Set.of(), 0, 1600, List.of(), List.of());
+        g.apply(p(1), new Command.ProposeTrade(p(2), ask), T0);
+        assertThat(g.tick(at(1)).events()).isEmpty();
+        assertThat(g.trade()).isPresent();
+        assertThat(g.legalActions(p(2), at(1)).canAcceptTrade()).isFalse();
+    }
 }

@@ -69,6 +69,8 @@ public final class Notices {
             case Event.TradeDeclined t -> Optional.of(t.timedOut()
                     ? "The trade offer to " + name.apply(t.by()) + " expired."
                     : name.apply(t.by()) + " declined the trade.");
+            case Event.TradeCancelled t -> Optional.of("The trade between " + name.apply(t.trader()) + " and "
+                    + name.apply(t.partner()) + " was cancelled.");
             case Event.TradeCompleted t -> Optional.of(name.apply(t.trader()) + " traded "
                     + side(t.terms().giveSpaces(), t.terms().giveCash(), t.terms().giveJailCards(), board)
                     + " to " + name.apply(t.partner()) + " for "

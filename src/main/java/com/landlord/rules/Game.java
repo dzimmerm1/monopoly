@@ -123,6 +123,7 @@ public final class Game {
             case Command.RemovePlayer r -> hostRemove(who, r.player(), now);
             case Command.EndGameEarly e -> endEarly(who);
         }
+        cancelUnfundedTrade(now);
         afterAccepted(who, command instanceof Command.Touch, now);
         return new Outcome(out);
     }
@@ -146,6 +147,7 @@ public final class Game {
             if (phase() != Phase.GAME_OVER && !timerPaused() && now.isAfter(turnDeadline)) {
                 passTurnFor(true, now);
             }
+            cancelUnfundedTrade(now);
         }
         return new Outcome(out);
     }
@@ -951,6 +953,9 @@ public final class Game {
         Player trader = player(t.trader());
         Player partner = player(t.partner());
         Terms terms = t.terms();
+        if (cancelUnfundedTrade(now)) {
+            return; // only reachable if the offerer's cash changed outside a command or tick
+        }
         String problem = tradeProblem(t, who);
         if (problem != null) {
             throw new RejectedException(problem);
@@ -982,7 +987,32 @@ public final class Game {
 
     public Optional<TradeOffer> trade() { return Optional.ofNullable(trade); }
 
-    /** Why the deal can't go through now, worded for the accepter, or null if it can. */
+    /**
+     * Ruling R11: an offer stands only while the side that made it (trader or counterer, whoever is not
+     * awaiting) can still pay the cash it offers. Otherwise the trade closes as {@link Event.TradeCancelled},
+     * which names no cause, so the answering side never learns the other is short (spec §4.4, §5.4). The
+     * answering side may be short: that only blocks their own Accept. Returns true if it cancelled.
+     */
+    private boolean cancelUnfundedTrade(Instant now) {
+        if (trade == null) {
+            return false;
+        }
+        TradeOffer t = trade;
+        boolean traderOffered = !t.awaiting().equals(t.trader());
+        Player offerer = player(traderOffered ? t.trader() : t.partner());
+        int offered = traderOffered ? t.terms().giveCash() : t.terms().getCash();
+        if (offerer.cash() >= offered) {
+            return false;
+        }
+        closeTrade(now);
+        out.add(new Event.TradeCancelled(t.trader(), t.partner()));
+        return true;
+    }
+
+    /**
+     * Why the deal can't go through now, worded for the accepter, or null if it can. It looks only at public
+     * state and the accepter's own cash: the other side's cash is covered by {@link #cancelUnfundedTrade}.
+     */
     private String tradeProblem(TradeOffer t, Player accepter) {
         Player trader = player(t.trader());
         Player partner = player(t.partner());
@@ -993,13 +1023,8 @@ public final class Game {
             return "the deal is no longer possible: " + e.getMessage();
         }
         boolean accepterIsTrader = accepter == trader;
-        Player other = accepterIsTrader ? partner : trader;
         int accepterGives = accepterIsTrader ? terms.giveCash() : terms.getCash();
         int accepterGets = accepterIsTrader ? terms.getCash() : terms.giveCash();
-        int otherGives = accepterIsTrader ? terms.getCash() : terms.giveCash();
-        if (other.cash() < otherGives) {
-            return "the deal is no longer possible";
-        }
         int fees = 0;
         for (Integer space : accepterIsTrader ? terms.getSpaces() : terms.giveSpaces()) {
             if (deeds.get(space).mortgaged()) {

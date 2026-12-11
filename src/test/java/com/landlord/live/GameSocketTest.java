@@ -403,17 +403,21 @@ class GameSocketTest {
         act(all, 1, "{\"type\":\"counterTrade\",\"terms\":{\"getCash\":1400}}");
         act(all, 2, "{\"type\":\"declineTrade\"}");
 
-        // A stale offer: Sam's cash drops after his counter, then Dean tries to accept.
+        // A stale offer (ruling R11): Sam's cash drops after his counter. Dean's Accept stays on, and accepting
+        // cancels the trade for everyone without a reason, instead of telling Dean the deal is impossible.
         act(all, 1, "{\"type\":\"proposeTrade\",\"partner\":\"p2\",\"terms\":{\"getCash\":100}}");
         act(all, 2, "{\"type\":\"counterTrade\",\"terms\":{\"getCash\":100}}");
         RulesTestAccess.setCash(g, p(2), 97);
         noteCash();
-        String stale = refuse(all, 1, "{\"type\":\"acceptTrade\"}");
-        rejections.add(stale);
-        // KNOWN LEAK, reported to the controller: the engine's reason tells the trader the deal can't
-        // go through, which here can only mean the partner is short. It names nobody and no amount.
-        assertThat(stale).isEqualTo("the deal is no longer possible");
-        act(all, 1, "{\"type\":\"declineTrade\"}");
+        long beforeAccept = session.version();
+        all.get(0).send("{\"type\":\"acceptTrade\"}");
+        for (PhoneClient phone : all) {
+            JsonNode cancelled = phone.viewAfter(beforeAccept);
+            assertThat(hasEvent(cancelled, "TradeCancelled")).isTrue();
+            assertThat(notices(cancelled)).containsExactly("The trade between Dean and Sam was cancelled.");
+            assertThat(cancelled.path("view").path("trade").isNull()).isTrue();
+        }
+        assertThat(all.get(0).history()).noneMatch(m -> "rejected".equals(m.path("type").asText()));
         RulesTestAccess.setCash(g, p(2), 1381);
         noteCash();
 
@@ -494,9 +498,17 @@ class GameSocketTest {
         }
     }
 
-    /** Ruling R6: only view.yourCash, and the offered amounts in view.trade.terms, may be named like cash. */
+    /**
+     * Rulings R6 and R10: only view.yourCash may be named like cash, apart from giveCash/getCash in the offered
+     * terms (view.trade.terms) and in the public final deal (the terms of a TradeCompleted event).
+     */
     private static void cashFieldNames(JsonNode node, String path, List<String> problems) {
+        cashFieldNames(node, path, false, problems);
+    }
+
+    private static void cashFieldNames(JsonNode node, String path, boolean dealTerms, List<String> problems) {
         if (node.isObject()) {
+            boolean completedDeal = path.equals("events[]") && "TradeCompleted".equals(node.path("type").asText());
             Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
             while (fields.hasNext()) {
                 Map.Entry<String, JsonNode> f = fields.next();
@@ -504,15 +516,16 @@ class GameSocketTest {
                 String child = path.isEmpty() ? name : path + "." + name;
                 if (name.toLowerCase(Locale.ROOT).contains("cash")) {
                     boolean own = child.equals("view.yourCash");
-                    boolean offered = path.equals("view.trade.terms") && (name.equals("giveCash") || name.equals("getCash"));
-                    if (!own && !offered) {
+                    boolean termsAmount = (path.equals("view.trade.terms") || dealTerms)
+                            && (name.equals("giveCash") || name.equals("getCash"));
+                    if (!own && !termsAmount) {
                         problems.add("field " + child);
                     }
                 }
-                cashFieldNames(f.getValue(), child, problems);
+                cashFieldNames(f.getValue(), child, completedDeal && name.equals("terms"), problems);
             }
         } else if (node.isArray()) {
-            node.forEach(e -> cashFieldNames(e, path + "[]", problems));
+            node.forEach(e -> cashFieldNames(e, path + "[]", false, problems));
         }
     }
 

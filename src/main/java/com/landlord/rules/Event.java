@@ -41,6 +41,9 @@ public sealed interface Event {
 
     record TradeDeclined(PlayerId by, boolean timedOut) implements Event { }
 
+    /** An open offer was withdrawn because the side offering it can no longer pay what it offered. Names no cause. */
+    record TradeCancelled(PlayerId trader, PlayerId partner) implements Event { }
+
     /** The final deal is public, cash included (spec §5.4). */
     record TradeCompleted(PlayerId trader, PlayerId partner, Terms terms) implements Event { }
 
