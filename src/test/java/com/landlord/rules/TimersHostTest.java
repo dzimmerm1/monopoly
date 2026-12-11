@@ -2,6 +2,7 @@ package com.landlord.rules;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 
@@ -12,6 +13,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TimersHostTest {
+
+    @Test
+    void touchDoesNotExtendDebtDeadline() {
+        Game g = GameFixture.game(2);
+        g.testOpenDebt(p(1), p(2), 100, T0);                   // p1 is current and owes; due at +30
+        Instant due = g.debt().orElseThrow().deadline();
+        g.apply(p(1), new Command.Touch(), at(20));
+        assertThat(g.debt().orElseThrow().deadline()).isEqualTo(due);
+    }
 
     @Test
     void touchRestartsTimerAndResetsForfeits() {

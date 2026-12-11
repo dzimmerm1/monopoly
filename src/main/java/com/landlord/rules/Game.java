@@ -123,7 +123,7 @@ public final class Game {
             case Command.RemovePlayer r -> hostRemove(who, r.player(), now);
             case Command.EndGameEarly e -> endEarly(who);
         }
-        afterAccepted(who, now);
+        afterAccepted(who, command instanceof Command.Touch, now);
         return new Outcome(out);
     }
 
@@ -406,9 +406,10 @@ public final class Game {
         out.add(new Event.GameOver(results));
     }
 
-    private void afterAccepted(Player who, Instant now) {
+    /** A Touch counts as a move for the turn timer and forfeits, but never extends a payment deadline. */
+    private void afterAccepted(Player who, boolean touch, Instant now) {
         who.setConsecutiveForfeits(0);
-        if (debt != null && debt.debtor().equals(who.id())) {
+        if (!touch && debt != null && debt.debtor().equals(who.id())) {
             debt = debt.withDeadline(now.plusSeconds(Rules.DEBT_SECONDS));
         }
         if (who == current() && phase() != Phase.GAME_OVER && !timerPaused()) {
