@@ -88,6 +88,7 @@ public final class Game {
         out = new ArrayList<>();
         switch (command) {
             case Command.Roll r -> roll(who, now);
+            case Command.Touch t -> requireCurrent(who);
             case Command.EndTurn e -> endTurn(who, now);
             case Command.Buy b -> buy(who);
             case Command.Pass p -> pass(who);

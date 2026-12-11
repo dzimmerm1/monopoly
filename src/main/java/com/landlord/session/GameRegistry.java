@@ -69,6 +69,16 @@ public class GameRegistry {
         return Optional.ofNullable(sessions.get(code.trim().toUpperCase(Locale.ROOT)));
     }
 
+    /** The seat for a token, unless that player has been removed from the game. */
+    public Optional<Seat> seat(String code, String token) {
+        return find(code).flatMap(s -> s.seatByToken(token).filter(seat -> !s.isRemoved(seat.id())));
+    }
+
+    /** For tests that build a session themselves. */
+    void register(GameSession session) {
+        sessions.put(session.code(), session);
+    }
+
     public Collection<GameSession> all() {
         return sessions.values();
     }

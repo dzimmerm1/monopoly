@@ -51,7 +51,7 @@ public final class ViewBuilder {
                 g.lastRoll(), g.pendingDouble(), g.turnDeadline(),
                 g.debt().map(ViewBuilder::debtInfo).orElse(null),
                 g.trade().map(t -> tradeInfo(t, viewer)).orElse(null),
-                rent, legal, List.of(),
+                rent, legal, s.recentNotices(),
                 g.phase() == Phase.GAME_OVER ? g.results() : null);
     }
 

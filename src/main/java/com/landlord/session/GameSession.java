@@ -1,14 +1,22 @@
 package com.landlord.session;
 
+import com.landlord.rules.Command;
+import com.landlord.rules.Event;
 import com.landlord.rules.Game;
+import com.landlord.rules.Outcome;
 import com.landlord.rules.Pawn;
 import com.landlord.rules.Phase;
 import com.landlord.rules.PlayerId;
+import com.landlord.rules.PlayerStatus;
+import com.landlord.rules.RejectedException;
 
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -22,6 +30,7 @@ public class GameSession {
     private static final int MAX_PLAYERS = 6;
     private static final int MIN_PLAYERS = 2;
     private static final int MAX_NICKNAME = 16;
+    private static final int RECENT_NOTICES = 20;
 
     private final ReentrantLock lock = new ReentrantLock();
     private final String code;
@@ -33,6 +42,8 @@ public class GameSession {
     private Game game;
     private Instant lastActivity;
     private long version;
+    private final Deque<String> notices = new ArrayDeque<>();
+    private final Set<PlayerId> connected = new HashSet<>();
 
     public GameSession(String code, GameFactory factory, SeatTokens tokens, Instant now) {
         this.code = code;
@@ -201,6 +212,111 @@ public class GameSession {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Applies one player's command. A refusal throws {@link RejectedException} and changes nothing: not the
+     * version, not the activity time. An accepted command always bumps the version, even a Touch with no events.
+     */
+    public Update command(String token, Command c, Instant now) {
+        lock.lock();
+        try {
+            if (game == null) {
+                throw new RejectedException("the game hasn't started");
+            }
+            Seat seat = seatByToken(token).orElseThrow(() -> new RejectedException("not a player in this game"));
+            if (isRemoved(seat.id())) {
+                throw new RejectedException("You were removed from the game");
+            }
+            Outcome outcome = game.apply(seat.id(), c, now);
+            return record(outcome, true, now);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Handles timeouts. Only a tick that produced events counts as a change. */
+    public Update tick(Instant now) {
+        lock.lock();
+        try {
+            if (game == null) {
+                return new Update(version, List.of(), List.of(), Set.of(), false);
+            }
+            Outcome outcome = game.tick(now);
+            return record(outcome, !outcome.events().isEmpty(), now);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** One player's view, built from the locked state. */
+    public PlayerView viewFor(PlayerId id, Set<PlayerId> connected, Instant now) {
+        lock.lock();
+        try {
+            if (game == null) {
+                throw new IllegalStateException("the game hasn't started");
+            }
+            return ViewBuilder.build(this, game, id, connected, now);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Remembers who has a live connection. Bumps the version, since the views show it. */
+    public void noteConnected(PlayerId id, boolean isConnected) {
+        lock.lock();
+        try {
+            boolean changed = isConnected ? connected.add(id) : connected.remove(id);
+            if (changed) {
+                version++;
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public Set<PlayerId> connected() {
+        lock.lock();
+        try {
+            return Set.copyOf(connected);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public boolean isRemoved(PlayerId id) {
+        lock.lock();
+        try {
+            return game != null && game.player(id) != null && game.player(id).status() == PlayerStatus.REMOVED;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The last notices, newest first. The caller holds the lock (see {@link ViewBuilder}). */
+    List<String> recentNotices() {
+        return List.copyOf(notices.reversed());
+    }
+
+    private Update record(Outcome outcome, boolean changed, Instant now) {
+        List<Event> events = outcome.events();
+        List<String> texts = Notices.texts(events, factory.board(), id -> game.player(id).nickname());
+        texts.forEach(t -> {
+            notices.addLast(t);
+            if (notices.size() > RECENT_NOTICES) {
+                notices.removeFirst();
+            }
+        });
+        Set<PlayerId> removed = new HashSet<>();
+        for (Event e : events) {
+            if (e instanceof Event.PlayerRemoved r) {
+                removed.add(r.player());
+            }
+        }
+        if (changed) {
+            touch(now);
+        }
+        return new Update(version, events, texts, removed, changed);
     }
 
     private void requireHost(String hostToken) {

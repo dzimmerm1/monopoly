@@ -14,6 +14,21 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class TimersHostTest {
 
     @Test
+    void touchRestartsTimerAndResetsForfeits() {
+        Game g = GameFixture.game(2);
+        g.tick(at(31));                                        // p1 forfeits
+        g.tick(at(62));                                        // p2 forfeits; p1's turn starts, due at +92
+        assertThat(g.player(p(1)).consecutiveForfeits()).isEqualTo(1);
+        assertThat(g.turnDeadline()).isEqualTo(at(92));
+        assertThatThrownBy(() -> g.apply(p(2), new Command.Touch(), at(70)))
+                .isInstanceOf(RejectedException.class);
+        Outcome out = g.apply(p(1), new Command.Touch(), at(82));
+        assertThat(out.events()).isEmpty();
+        assertThat(g.turnDeadline()).isEqualTo(at(112));
+        assertThat(g.player(p(1)).consecutiveForfeits()).isZero();
+    }
+
+    @Test
     void idle30sForfeitsTurn() {
         Game g = GameFixture.game(3);
         assertThat(g.tick(at(30)).events()).isEmpty();

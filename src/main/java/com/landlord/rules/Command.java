@@ -5,6 +5,9 @@ public sealed interface Command {
 
     record Roll() implements Command { }
 
+    /** Current player only: opening Trade, Mortgage or Build, or tapping a property. No effect, but it counts as a move (spec §5.7). */
+    record Touch() implements Command { }
+
     record EndTurn() implements Command { }
 
     record Buy() implements Command { }
