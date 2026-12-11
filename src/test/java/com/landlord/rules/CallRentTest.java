@@ -26,17 +26,37 @@ class CallRentTest {
     void windowOpensWithCountdown() {
         Game g = landOnP2Strasburg(2);
         assertThat(g.rentWindow()).hasValue(new RentWindow(p(2), p(1), 9, 9, 8));
-        assertThat(g.rollAllowedAt()).hasValue(T0.plusSeconds(5));
+        assertThat(g.rollAllowedAt()).hasValue(T0.plusSeconds(8)); // 3 s animation allowance + 5 s
         assertThat(g.phase()).isEqualTo(Phase.AWAITING_END);
+    }
+
+    /** Final review 1: the owner's 5 seconds start after the dice and walk animation allowance. */
+    @Test
+    void countdownLeavesFiveSecondsAfterAnimation() {
+        Game g = landOnP2Strasburg(2);
+        assertThat(g.rollAllowedAt().orElseThrow())
+                .isAfterOrEqualTo(T0.plusSeconds(Rules.ANIMATION_ALLOWANCE_SECONDS + Rules.ROLL_COUNTDOWN_SECONDS));
+    }
+
+    /** Final review 1: a card move onto an owned property gets the same allowance. */
+    @Test
+    void cardMoveCountdownLeavesFiveSecondsAfterAnimation() {
+        GameFixture f = GameFixture.of(2, 3, 4);                     // 0 -> 7 Market Day
+        f.game.testPutCardOnTop(DeckType.MARKET_DAY, 6);              // nearest route -> 15
+        f.game.testGiveDeed(15, p(2), 0, false);
+        f.game.apply(p(1), new Command.Roll(), T0);
+        assertThat(f.game.rentWindow()).isPresent();
+        assertThat(f.game.rollAllowedAt().orElseThrow())
+                .isAfterOrEqualTo(T0.plusSeconds(Rules.ANIMATION_ALLOWANCE_SECONDS + Rules.ROLL_COUNTDOWN_SECONDS));
     }
 
     @Test
     void rollBlockedDuringCountdown() {
         Game g = landOnP2Strasburg(2, 1, 2);
         g.apply(p(1), new Command.EndTurn(), at(1));
-        assertThatThrownBy(() -> g.apply(p(2), new Command.Roll(), at(4)))
+        assertThatThrownBy(() -> g.apply(p(2), new Command.Roll(), at(7)))
                 .isInstanceOf(RejectedException.class).hasMessageContaining("countdown");
-        g.apply(p(2), new Command.Roll(), at(5));
+        g.apply(p(2), new Command.Roll(), at(8));
         assertThat(g.player(p(2)).position()).isEqualTo(3);
     }
 
@@ -44,10 +64,10 @@ class CallRentTest {
     void uncalledRentIsLostOnNextRoll() {
         Game g = landOnP2Strasburg(2, 1, 2);
         g.apply(p(1), new Command.EndTurn(), at(1));
-        g.apply(p(2), new Command.Roll(), at(6));
+        g.apply(p(2), new Command.Roll(), at(9));
         assertThat(g.rentWindow()).isEmpty();
         assertThat(g.player(p(1)).cash()).isEqualTo(1500);
-        assertThatThrownBy(() -> g.apply(p(2), new Command.CallRent(), at(7))).isInstanceOf(RejectedException.class);
+        assertThatThrownBy(() -> g.apply(p(2), new Command.CallRent(), at(10))).isInstanceOf(RejectedException.class);
     }
 
     @Test

@@ -547,8 +547,9 @@ public final class Game {
             int diceTotal = lastRoll[0] + lastRoll[1];
             rentWindow = new RentWindow(deed.owner(), who.id(), space.index(), diceTotal,
                     RentCalculator.rent(board, deeds, space.index(), diceTotal));
+            // The owner's 5 seconds start once the dice and walk animation is over on every phone.
             Instant from = landedAt != null ? landedAt : now;
-            rollAllowedAt = from.plusSeconds(Rules.ROLL_COUNTDOWN_SECONDS);
+            rollAllowedAt = from.plusSeconds(Rules.ANIMATION_ALLOWANCE_SECONDS + Rules.ROLL_COUNTDOWN_SECONDS);
         }
     }
 
