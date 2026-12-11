@@ -6,6 +6,6 @@
     <!-- Spec §4.6: Saga is the default PrimeFaces theme -->
     <context-param>
         <param-name>primefaces.THEME</param-name>
-        <param-value>saga</param-value>
+        <param-value>saga-blue</param-value>
     </context-param>
 </web-app>

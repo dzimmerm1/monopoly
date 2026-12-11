@@ -1,0 +1,59 @@
+:root {
+    --ll-red: #9B2F2F;
+    --ll-green: #4F7942;
+    --ll-cream: #F5EFE0;
+    --ll-ink: #3B2F2A;
+    --ll-gold: #D9A21B;
+
+    --primary-color: var(--ll-red);
+    --primary-color-text: #ffffff;
+    --focus-ring: 0 0 0 0.2rem rgba(217, 162, 27, 0.6);
+}
+
+body {
+    margin: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.ui-button,
+.ll-tap {
+    min-height: 44px;
+}
+
+.ui-button {
+    background: var(--ll-red);
+    border-color: var(--ll-red);
+    color: var(--primary-color-text);
+}
+
+.ui-button:enabled:hover,
+.ui-button:enabled:focus {
+    background: #7f2626;
+    border-color: #7f2626;
+}
+
+.ui-button:focus-visible {
+    box-shadow: var(--focus-ring);
+}
+
+.ui-button.ui-button-success {
+    background: var(--ll-green);
+    border-color: var(--ll-green);
+}
+
+.ui-button.ui-button-success:enabled:hover,
+.ui-button.ui-button-success:enabled:focus {
+    background: #3f6135;
+    border-color: #3f6135;
+}
+
+.ll-countdown {
+    color: var(--ll-gold);
+    font-weight: bold;
+}
+
+/* The board stays cream in dark mode. */
+.ll-board {
+    background: var(--ll-cream);
+    color: var(--ll-ink);
+}
