@@ -336,6 +336,100 @@ class GameSocketTest {
         }
     }
 
+    // ------------------------------------------------------------------ host settings and end of game (Task 12)
+
+    @Test
+    void hostEndsGameEveryoneGetsResults() {
+        startGame(3);
+        Game g = game();
+        RulesTestAccess.setCash(g, p(1), 1237);
+        RulesTestAccess.setCash(g, p(2), 1381);
+        RulesTestAccess.setCash(g, p(3), 1453);
+        noteCash();
+        List<PhoneClient> all = phones(3);
+        factory.push(1, 2);
+        act(all, 1, "{\"type\":\"roll\"}");
+        long before = session.version();
+
+        all.get(0).send("{\"type\":\"endGame\"}");
+
+        for (PhoneClient phone : all) {
+            JsonNode over = phone.viewAfter(before);
+            assertThat(over.path("view").path("phase").asText()).isEqualTo("GAME_OVER");
+            assertThat(hasEvent(over, "GameOver")).isTrue();
+            assertThat(notices(over)).contains("Game over. Lena wins!");
+            JsonNode results = over.path("view").path("results");
+            assertThat(results).hasSize(3);
+            assertThat(results.get(0).path("player").asText()).isEqualTo("p3");
+            assertThat(results.get(0).path("liquidationValue").asInt()).isEqualTo(1453);
+            assertThat(results.get(1).path("player").asText()).isEqualTo("p2");
+            assertThat(results.get(2).path("player").asText()).isEqualTo("p1");
+        }
+        for (int n = 1; n <= 3; n++) {
+            List<JsonNode> history = all.get(n - 1).history();
+            List<JsonNode> withOthersCash = history.stream()
+                    .filter(m -> m.toString().contains("1381") && m.toString().contains("1453")
+                            && m.toString().contains("1237"))
+                    .toList();
+            assertThat(withOthersCash).as("phone p%s: only the results carry everyone's cash", n)
+                    .singleElement()
+                    .satisfies(m -> assertThat(m.path("view").path("phase").asText()).isEqualTo("GAME_OVER"));
+            auditPhone(n, history.stream().filter(m -> !hasEvent(m, "GameOver")).toList());
+        }
+    }
+
+    @Test
+    void nonHostSettingsRejected() {
+        startGame(3);
+        List<PhoneClient> all = phones(3);
+        all.forEach(PhoneClient::drain);
+
+        all.get(1).send("{\"type\":\"skipTurn\"}");
+        assertThat(all.get(1).next("rejected", WAIT).path("reason").asText()).isEqualTo("only the host can do that");
+        all.get(1).send("{\"type\":\"endGame\"}");
+        assertThat(all.get(1).next("rejected", WAIT).path("reason").asText()).isEqualTo("only the host can do that");
+        all.get(1).send("{\"type\":\"removePlayer\",\"player\":\"p3\"}");
+        assertThat(all.get(1).next("rejected", WAIT).path("reason").asText()).isEqualTo("only the host can do that");
+
+        JsonNode samView = lastView(all.get(1));
+        assertThat(samView.path("youAreHost").asBoolean()).isFalse();
+        assertThat(samView.path("legal").path("isHost").asBoolean()).isFalse();
+        JsonNode deanView = lastView(all.get(0));
+        assertThat(deanView.path("youAreHost").asBoolean()).isTrue();
+        assertThat(deanView.path("legal").path("canEndGame").asBoolean()).isTrue();
+        assertThat(deanView.path("legal").path("canSkipTurn").asBoolean()).isTrue();
+        List<String> removable = new ArrayList<>();
+        deanView.path("legal").path("removable").forEach(r -> removable.add(r.asText()));
+        assertThat(removable).containsExactlyInAnyOrder("p2", "p3");
+        all.get(0).expectNothing();
+    }
+
+    @Test
+    void hostRemovedByForfeitsPassesGear() {
+        startGame(3);
+        List<PhoneClient> all = phones(3);
+
+        // Dean, Sam and Lena each forfeit once; Dean's second forfeit in a row removes him.
+        for (int i = 0; i < 4; i++) {
+            long before = session.version();
+            clock.advance(Duration.ofSeconds(31));
+            ticker.tickAll();
+            all.get(1).viewAfter(before);
+        }
+
+        assertThat(all.get(0).next("removed", WAIT).path("message").asText())
+                .isEqualTo("You were removed from the game");
+        JsonNode samSees = all.get(1).next(m -> "view".equals(m.path("type").asText())
+                && m.path("view").path("youAreHost").asBoolean(), WAIT);
+        assertThat(samSees.path("view").path("legal").path("isHost").asBoolean()).isTrue();
+        assertThat(samSees.path("view").path("legal").path("canEndGame").asBoolean()).isTrue();
+        assertThat(lastView(all.get(1)).path("recentNotices").toString())
+                .contains("Dean was removed from the game.")
+                .contains("Sam is now the host.");
+        JsonNode lenaSees = lastView(all.get(2));
+        assertThat(lenaSees.path("youAreHost").asBoolean()).isFalse();
+    }
+
     // ------------------------------------------------------------------ cash privacy (Review Focus 1)
 
     private final Map<String, Set<Integer>> cashHeld = new HashMap<>();

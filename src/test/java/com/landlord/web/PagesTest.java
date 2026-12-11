@@ -1,7 +1,9 @@
 package com.landlord.web;
 
+import com.landlord.rules.Command;
 import com.landlord.rules.Pawn;
 import com.landlord.session.GameRegistry;
+import com.landlord.session.Seat;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
@@ -110,6 +112,60 @@ class PagesTest {
             assertThat(body).as("widgetVar " + widget).contains("\"" + widget + "\"");
         }
         assertThat(body).contains("js/ll-client.js").contains("js/board.js").contains("js/screens.js").contains(code);
+    }
+
+    @Test
+    void removedPlayersCookieIsCleared() {
+        GameRegistry.Created created = registry.create("Dean", Pawn.DUCK);
+        String code = created.session().code();
+        Seat sam = created.session().join("Sam", Pawn.CAR, clock.instant());
+        created.session().join("Lena", Pawn.DOG, clock.instant());
+        created.session().start(created.host().token(), clock.instant());
+        created.session().command(created.host().token(), new Command.RemovePlayer(sam.id()), clock.instant());
+
+        var response = given().redirects().follow(false)
+                .cookie("ll_seat_" + code, sam.token())
+                .when().get("/game.xhtml?code=" + code).then()
+                .statusCode(302)
+                .extract();
+        assertThat(response.header("Location")).endsWith("/index.xhtml");
+        assertThat(response.headers().getValues("Set-Cookie"))
+                .contains("ll_seat_" + code + "=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
+
+        // A seat that still plays keeps its cookie.
+        var host = given().redirects().follow(false)
+                .cookie("ll_seat_" + code, created.host().token())
+                .when().get("/game.xhtml?code=" + code).then()
+                .statusCode(200)
+                .extract();
+        assertThat(host.headers().getValues("Set-Cookie")).noneMatch(h -> h.startsWith("ll_seat_"));
+    }
+
+    @Test
+    void gamePageHasHostSettings() {
+        GameRegistry.Created created = registry.create("Dean", Pawn.DUCK);
+        String code = created.session().code();
+        created.session().join("Sam", Pawn.CAR, clock.instant());
+        created.session().start(created.host().token(), clock.instant());
+
+        String body = given().redirects().follow(false)
+                .cookie("ll_seat_" + code, created.host().token())
+                .when().get("/game.xhtml?code=" + code).then()
+                .statusCode(200)
+                .extract().asString();
+
+        for (String widget : new String[] {"settingsMenu", "confirmDlg", "removeDlg"}) {
+            assertThat(body).as("widgetVar " + widget).contains("\"" + widget + "\"");
+        }
+        assertThat(body).contains("id=\"ll-confirm-body\"").contains("id=\"ll-remove-body\"");
+
+        String js = given().when().get("/js/ll-client.js").then().statusCode(200).extract().asString();
+        assertThat(js)
+                .contains("End the game now and show everyone's totals?")
+                .contains("It won't count as a forfeit.")
+                .contains("from the game?")
+                .contains("You're watching.")
+                .contains(" wins!");
     }
 
     @Test

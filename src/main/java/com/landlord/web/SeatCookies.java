@@ -22,7 +22,16 @@ public final class SeatCookies {
      * drops a SameSite attribute, and spec §9.5 needs SameSite=Strict. Tokens are base64url, so safe in a header.
      */
     public static void write(String code, String token) {
-        String header = name(code) + "=" + token + "; Path=/; Max-Age=" + MAX_AGE_SECONDS
+        setCookie(code, token, MAX_AGE_SECONDS);
+    }
+
+    /** Expires the cookie, with the same attributes it was written with. */
+    public static void clear(String code) {
+        setCookie(code, "", 0);
+    }
+
+    private static void setCookie(String code, String value, int maxAgeSeconds) {
+        String header = name(code) + "=" + value + "; Path=/; Max-Age=" + maxAgeSeconds
                 + "; HttpOnly; SameSite=Strict";
         FacesContext.getCurrentInstance().getExternalContext().addResponseHeader("Set-Cookie", header);
     }
@@ -38,11 +47,16 @@ public final class SeatCookies {
 
     /**
      * The seat this browser holds in the game, or empty after sending the visitor to the start page. Pages call
-     * this first, so that the "no valid seat cookie" rule lives here only.
+     * this first, so that the "no valid seat cookie" rule lives here only. A removed player's cookie is expired on
+     * the way out: their token no longer works anywhere (spec §7.5).
      */
     public static Optional<Seat> currentSeatOrRedirect(HomeService home, String code) {
-        Optional<Seat> seat = read(code).flatMap(token -> home.seat(code, token));
+        Optional<String> token = read(code);
+        Optional<Seat> seat = token.flatMap(t -> home.seat(code, t));
         if (seat.isEmpty()) {
+            if (token.map(t -> home.removed(code, t)).orElse(false)) {
+                clear(code);
+            }
             redirect("/index.xhtml");
         }
         return seat;

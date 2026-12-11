@@ -336,7 +336,12 @@ function renderCash(view) {
 function renderActions(view) {
     const bar = clear('ll-actions');
     const legal = view.legal || {};
+    const me = seat(view, view.you);
 
+    if (me && me.status === 'BANKRUPT' && view.phase !== 'GAME_OVER') {
+        bar.append(watching());
+        return;
+    }
     if (view.yourRentWindow) {
         bar.append(button('Call rent', () => LL.send('callRent'), { cls: 'll-call-rent' }));
     }
@@ -386,15 +391,111 @@ function renderNotices(view) {
     }
 }
 
+// ------------------------------------------------------------------ host settings (spec §4.5)
+
+/** The settings menu's items (game.xhtml), each greyed out unless view.legal allows it. */
+const SETTINGS_ITEMS = [
+    { cls: 'll-menu-end', allowed: (legal) => legal.canEndGame },
+    { cls: 'll-menu-skip', allowed: (legal) => legal.canSkipTurn },
+    { cls: 'll-menu-remove', allowed: (legal) => nonEmpty(legal.removable) },
+];
+
+/**
+ * The gear shows on the host's phone only, so it moves to the new host after a HostChanged. The menu itself opens
+ * from game.xhtml: #ll-settings is its trigger, so the button needs no click handler of its own.
+ */
 function renderSettings(view) {
     const box = clear('ll-settings');
-    if (view.youAreHost && view.phase !== 'GAME_OVER') {
-        const b = button('', () => growl(COMING_SOON), { cls: 'll-icon-button' });
+    const host = view.youAreHost && view.phase !== 'GAME_OVER';
+    if (host) {
+        const b = button('', () => {}, { cls: 'll-icon-button' });
         b.setAttribute('aria-label', 'Settings');
+        b.setAttribute('aria-haspopup', 'menu');
         b.title = 'Settings';
         b.querySelector('.ui-button-text').append(el('span', 'pi pi-cog'));
         box.append(b);
+    } else {
+        widget('settingsMenu')?.hide();
+        hide('removeDlg');
+        hide('confirmDlg');
     }
+    const legal = view.legal || {};
+    for (const item of SETTINGS_ITEMS) {
+        const off = !host || !item.allowed(legal);
+        for (const node of document.querySelectorAll('.' + item.cls)) {
+            node.classList.toggle('ui-state-disabled', off);
+            node.setAttribute('aria-disabled', String(off));
+        }
+    }
+}
+
+/** A settings menu choice (onclick in game.xhtml). Each asks first; the server checks again when it arrives. */
+window.LLSettings = (choice) => {
+    widget('settingsMenu')?.hide();
+    const view = LL.state.view;
+    if (!view || !view.youAreHost || view.phase === 'GAME_OVER') {
+        return;
+    }
+    const legal = view.legal || {};
+    if (choice === 'endGame' && legal.canEndGame) {
+        askFirst("End the game now and show everyone's totals?", 'End game', () => LL.send('endGame'));
+    } else if (choice === 'skipTurn' && legal.canSkipTurn) {
+        const who = view.current;
+        askFirst(`Skip ${nameOf(who)}'s turn? It won't count as a forfeit.`, 'Skip turn', () => {
+            // The answer came later: skip only the turn the host was asked about.
+            if (LL.state.view && LL.state.view.current === who) {
+                LL.send('skipTurn');
+            } else {
+                growl(`${nameOf(who)}'s turn is already over.`);
+            }
+        });
+    } else if (choice === 'removePlayer' && nonEmpty(legal.removable)) {
+        pickPlayerToRemove(view);
+    }
+};
+
+/** The removable players in turn order; picking one asks to confirm. */
+function pickPlayerToRemove(view) {
+    const body = clear('ll-remove-body');
+    body.append(el('p', 'll-dlg-text', 'Remove which player?'));
+    const buttons = el('div', 'll-dlg-buttons ll-remove-list');
+    for (const p of view.players.filter((x) => view.legal.removable.includes(x.id))) {
+        const b = button(p.nickname, () => {
+            hide('removeDlg');
+            askFirst(`Remove ${p.nickname} from the game?`, 'Remove',
+                () => LL.send('removePlayer', { player: p.id }));
+        }, { cls: 'll-button-secondary' });
+        b.querySelector('.ui-button-text').prepend(pawnIcon(p.pawn));
+        buttons.append(b);
+    }
+    body.append(buttons);
+    widget('removeDlg')?.show();
+}
+
+function askFirst(question, yesLabel, onYes) {
+    const body = clear('ll-confirm-body');
+    body.append(el('p', 'll-dlg-text', question));
+    const buttons = el('div', 'll-dlg-buttons');
+    buttons.append(button(yesLabel, () => {
+        hide('confirmDlg');
+        onYes();
+    }));
+    buttons.append(button('Cancel', () => hide('confirmDlg'), { cls: 'll-button-secondary' }));
+    body.append(buttons);
+    widget('confirmDlg')?.show();
+}
+
+/** A bankrupt player keeps the board and the player boxes, but has no actions (spec §7.4). */
+function watching() {
+    const box = el('div', 'll-watching');
+    box.append(el('span', 'll-watching-text', "You're watching."), leaveLink());
+    return box;
+}
+
+function leaveLink() {
+    const a = el('a', 'll-leave', 'Leave');
+    a.href = '/index.xhtml';
+    return a;
 }
 
 // ------------------------------------------------------------------ dialogs
@@ -581,25 +682,51 @@ function fillDecision(view) {
     body.append(buttons);
 }
 
-/** The final results in order, the winner first, with each liquidation value (spec §7.1). */
+/**
+ * The final results in the server's order, the winner first (spec §7.1). After an early end every line has its
+ * liquidation value; when one player is left standing, "Sam wins!" comes first and the others follow without totals.
+ */
 function fillResults(view) {
     const body = clear('ll-results-body');
-    const table = el('table', 'll-results');
-    const head = el('tr');
-    head.append(el('th', null, '#'), el('th', null, 'Player'), el('th', 'll-num', 'Total'));
-    table.append(head);
-    view.results.forEach((r, i) => {
-        const row = el('tr', i === 0 ? 'll-winner' : null);
-        const who = el('td', 'll-results-player');
-        const p = seat(view, r.player);
-        if (p) {
-            who.append(pawnIcon(p.pawn));
+    const standing = view.players.filter((p) => p.status === 'ACTIVE');
+    const lastStanding = standing.length === 1 && view.results.length > 0
+        && view.results[0].player === standing[0].id;
+    let rows = view.results;
+    if (lastStanding) {
+        body.append(el('p', 'll-dlg-text ll-winner', `${nameOf(view.results[0].player)} wins!`));
+        rows = view.results.slice(1);
+    }
+    if (rows.length > 0) {
+        const table = el('table', 'll-results');
+        const head = el('tr');
+        head.append(el('th', null, '#'), el('th', null, 'Player'));
+        if (!lastStanding) {
+            head.append(el('th', 'll-num', 'Total'));
         }
-        who.append(nameOf(r.player));
-        row.append(el('td', null, String(i + 1)), who, el('td', 'll-num', money(r.liquidationValue)));
-        table.append(row);
-    });
-    body.append(table);
+        table.append(head);
+        const firstPlace = lastStanding ? 2 : 1;
+        rows.forEach((r, i) => {
+            const row = el('tr', !lastStanding && i === 0 ? 'll-winner' : null);
+            const who = el('td', 'll-results-player');
+            const p = seat(view, r.player);
+            if (p) {
+                who.append(pawnIcon(p.pawn));
+            }
+            who.append(nameOf(r.player));
+            if (p && p.status !== 'ACTIVE') {
+                who.append(el('span', 'll-player-tag', p.status === 'REMOVED' ? 'removed' : 'bankrupt'));
+            }
+            row.append(el('td', null, String(firstPlace + i)), who);
+            if (!lastStanding) {
+                row.append(el('td', 'll-num', money(r.liquidationValue)));
+            }
+            table.append(row);
+        });
+        body.append(table);
+    }
+    const buttons = el('div', 'll-dlg-buttons ll-results-buttons');
+    buttons.append(leaveLink());
+    body.append(buttons);
 }
 
 /** Everyone sees the card; only the player who drew it gets OK (spec §6.8). */

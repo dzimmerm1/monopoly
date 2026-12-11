@@ -52,6 +52,16 @@ public class HomeService {
         return registry.seat(code, token);
     }
 
+    /** True when this token held a seat in that game and the player was removed (spec §7.5). */
+    public boolean removed(String code, String token) {
+        if (code == null || token == null) {
+            return false;
+        }
+        return registry.find(code)
+                .flatMap(s -> s.seatByToken(token).map(seat -> s.isRemoved(seat.id())))
+                .orElse(false);
+    }
+
     public static String normalize(String code) {
         return code == null ? "" : code.trim().toUpperCase(Locale.ROOT);
     }

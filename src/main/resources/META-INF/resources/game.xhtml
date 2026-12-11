@@ -92,9 +92,37 @@
             <div id="ll-offer-body" class="ll-dlg-body"></div>
         </p:dialog>
 
+        <!-- Host settings (spec §4.5): the gear in #ll-settings, drawn by js/ll-client.js for the host only, opens
+             this menu. The script greys out what view.legal doesn't allow, and asks before each one. -->
+        <p:menu widgetVar="settingsMenu" overlay="true" trigger="@(#ll-settings)" my="right top" at="right bottom"
+                styleClass="ll-settings-menu">
+            <p:menuitem value="End game" icon="pi pi-flag" styleClass="ll-menu-end"
+                        onclick="window.LLSettings &amp;&amp; LLSettings('endGame'); return false;"/>
+            <p:menuitem value="Skip turn" icon="pi pi-forward" styleClass="ll-menu-skip"
+                        onclick="window.LLSettings &amp;&amp; LLSettings('skipTurn'); return false;"/>
+            <p:menuitem value="Remove player" icon="pi pi-user-minus" styleClass="ll-menu-remove"
+                        onclick="window.LLSettings &amp;&amp; LLSettings('removePlayer'); return false;"/>
+        </p:menu>
+
+        <p:dialog widgetVar="removeDlg" header="Remove player" modal="true" closable="true" responsive="true"
+                  width="22rem">
+            <div id="ll-remove-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="confirmDlg" header="Are you sure?" modal="true" closable="true" responsive="true"
+                  width="22rem">
+            <div id="ll-confirm-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
         <p:dialog widgetVar="removedDlg" header="Removed" modal="true" closable="false" draggable="false"
                   responsive="true" width="22rem">
-            <div id="ll-removed-body" class="ll-dlg-body">You were removed from the game</div>
+            <div id="ll-removed-body" class="ll-dlg-body">
+                <p class="ll-dlg-text">You were removed from the game</p>
+                <!-- Loading the game page again clears the dead seat cookie and goes to the start page. -->
+                <div class="ll-dlg-buttons">
+                    <a class="ll-leave" href="#{request.contextPath}/game.xhtml?code=#{lobbyBean.code}">OK</a>
+                </div>
+            </div>
         </p:dialog>
     </ui:define>
     <ui:define name="scripts">
