@@ -1,5 +1,5 @@
-// Lanco Landlords Mortgage, Build and Sell screens (spec §5.5, §5.6, §6.4). Plain ES module, no framework.
-// Each screen dims the board and lights the spaces the view's `legal` allows; taps open a confirmation box and
+// Lanco Landlords Trade, Mortgage, Build and Sell screens (spec §5.4, §5.5, §5.6, §6.4). Plain ES module, no
+// framework. Each screen dims the board and lights what the view's `legal` allows; taps open a confirmation box and
 // the confirm sends the command. The server re-checks everything, so these screens only guide the player.
 
 import { LL } from './ll-client.js';
@@ -8,7 +8,7 @@ import * as Board from './board.js';
 const HOTEL = 5;
 /** Phases in which the player whose turn it is may build (the engine's own-turn pause). */
 const BUILD_PHASES = new Set(['AWAITING_ROLL', 'AWAITING_END']);
-const DIALOG_WIDGETS = ['mortgageDlg', 'sellAllDlg', 'buildConfirmDlg', 'sellDlg'];
+const DIALOG_WIDGETS = ['mortgageDlg', 'sellAllDlg', 'buildConfirmDlg', 'sellDlg', 'tradeDlg'];
 
 /**
  * The streets that may take one more building next, given the buildings already tapped but not confirmed.
@@ -69,9 +69,25 @@ export function nextBuildable(deeds, pending, groups, houseCost, cash, bankHouse
     return result.sort((a, b) => a - b);
 }
 
+/**
+ * The same trade seen from the other side: what one side gives, the other gets. The server always writes terms
+ * from the original trader's side, so the partner flips them to read an offer as their own, and flips their own
+ * counter back before sending it. Works on arrays or sets; flipping twice gives the terms back.
+ */
+export function flipTerms(terms) {
+    return {
+        giveSpaces: terms.getSpaces,
+        getSpaces: terms.giveSpaces,
+        giveCash: terms.getCash,
+        getCash: terms.giveCash,
+        giveJailCards: terms.getJailCards,
+        getJailCards: terms.giveJailCards,
+    };
+}
+
 // ------------------------------------------------------------------ screen state
 
-/** The open screen: 'mortgage', 'build', 'sell' or null. */
+/** The open screen: 'trade', 'mortgage', 'build', 'sell' or null. */
 let mode = null;
 let onClose = null;
 /** The screen Sell returns to when it was opened from there (the Mortgage screen), else null. */
@@ -80,11 +96,20 @@ let returnTo = null;
 let taps = [];
 /** Mortgage: a street whose group is being sold, to mortgage once the sale shows in a view. */
 let mortgageAfterSale = null;
+/**
+ * Trade: the deal being built, from your side, or null while picking a partner:
+ * {other, counter, giveSpaces, getSpaces, giveJailCards, getJailCards (Sets), giveCash, getCash}.
+ * counter is true when it answers an open offer.
+ */
+let deal = null;
+/** Trade: the Offer button and the summary line, updated in place while cash is typed. */
+let dealControls = null;
 let wired = false;
 
 export const Screens = {
     /**
      * Opens a screen. `options.onClose` runs when it closes (e.g. to bring back the rent box it was opened from).
+     * `options.counter` opens Trade straight at the box, pre-filled with the open offer, to counter it.
      * Opening, and every tap in it, sends `touch` so the turn timer restarts (spec §5.7).
      */
     open(name, options = {}) {
@@ -97,6 +122,7 @@ export const Screens = {
         mode = name;
         taps = [];
         mortgageAfterSale = null;
+        deal = name === 'trade' && options.counter ? counterDeal(LL.state.view) : null;
         Board.showPending({});
         touch();
         refresh();
@@ -110,6 +136,9 @@ export const Screens = {
         returnTo = null;
         taps = [];
         mortgageAfterSale = null;
+        deal = null;
+        dealControls = null;
+        markPlayers([]);
         hideDialogs();
         Board.showPending({});
         Board.highlight(null, null);
@@ -122,6 +151,11 @@ export const Screens = {
         if (done) {
             done();
         }
+    },
+
+    /** Fills offerDlg for the player an open trade waits on; Counter calls onCounter (js/ll-client.js). */
+    fillOffer(view, onCounter) {
+        fillOffer(view, onCounter);
     },
 };
 
@@ -148,6 +182,21 @@ function wire() {
     LL.on('rejected', () => {
         mortgageAfterSale = null;
     });
+    // Trade: the brightened names in the players' strip pick the partner.
+    const strip = byId('ll-players');
+    const pick = (e) => {
+        const item = e.target.closest('.ll-player-lit');
+        if (item && mode === 'trade' && deal === null) {
+            e.preventDefault();
+            pickPartner(item.dataset.player);
+        }
+    };
+    strip.addEventListener('click', pick);
+    strip.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            pick(e);
+        }
+    });
 }
 
 /** Redraws the open screen from the latest view, or closes it when it no longer applies. */
@@ -155,6 +204,10 @@ function refresh() {
     const view = LL.state.view;
     if (!view || view.phase === 'GAME_OVER') {
         Screens.close();
+        return;
+    }
+    if (mode === 'trade') {
+        refreshTrade(view);
         return;
     }
     const legal = view.legal || {};
@@ -192,8 +245,8 @@ function refresh() {
 
 function tapped(space) {
     const view = LL.state.view;
-    if (mode === null || !view) {
-        return;
+    if (mode === null || mode === 'trade' || !view) {
+        return; // Trade is played in its box, not on the board
     }
     touch();
     const legal = view.legal || {};
@@ -217,6 +270,380 @@ function tapped(space) {
             askMortgage(space);
         }
     }
+}
+
+// ------------------------------------------------------------------ Trade (spec §5.4, §4.3)
+
+/** The open trade's terms from your side: flipped unless you are the original trader. */
+function yourSide(view, terms) {
+    return view.trade.trader === view.you ? terms : flipTerms(terms);
+}
+
+function emptyDeal(other, counter) {
+    return {
+        other, counter,
+        giveSpaces: new Set(), getSpaces: new Set(), giveJailCards: new Set(), getJailCards: new Set(),
+        giveCash: 0, getCash: 0,
+    };
+}
+
+/** A counter starts from the offer on the table, from your side. */
+function counterDeal(view) {
+    const t = view && view.trade;
+    if (!t || !t.terms || t.awaiting !== view.you) {
+        return null;
+    }
+    const mine = yourSide(view, t.terms);
+    const d = emptyDeal(t.trader === view.you ? t.partner : t.trader, true);
+    list(mine.giveSpaces).forEach((s) => d.giveSpaces.add(s));
+    list(mine.getSpaces).forEach((s) => d.getSpaces.add(s));
+    list(mine.giveJailCards).forEach((c) => d.giveJailCards.add(c));
+    list(mine.getJailCards).forEach((c) => d.getJailCards.add(c));
+    d.giveCash = mine.giveCash || 0;
+    d.getCash = mine.getCash || 0;
+    return d;
+}
+
+function pickPartner(id) {
+    touch();
+    deal = emptyDeal(id, false);
+    refresh();
+}
+
+/** Trade: pick a partner (their names brighten), then build the offer in tradeDlg. */
+function refreshTrade(view) {
+    const legal = view.legal || {};
+    const t = view.trade;
+    if (deal && deal.counter) {
+        if (!t || !t.terms || t.awaiting !== view.you) {
+            Screens.close();
+            return;
+        }
+    } else if (!legal.canTrade) {
+        Screens.close();
+        return;
+    } else if (deal && !list(legal.tradePartners).includes(deal.other)) {
+        deal = null;
+        hideDialogs();
+    }
+    Board.highlight([], 'trade');
+    const partners = deal ? [] : list(legal.tradePartners);
+    markPlayers(partners);
+    drawTradePanel(partners);
+    if (deal) {
+        pruneDeal(view);
+        drawTradeDialog(view);
+        showWidget('tradeDlg');
+    }
+}
+
+/** Brightens these players' names in the strip (and dims the rest); [] puts the strip back. */
+function markPlayers(lit) {
+    const strip = byId('ll-players');
+    if (!strip) {
+        return;
+    }
+    strip.classList.toggle('ll-players-picking', lit.length > 0);
+    for (const item of strip.querySelectorAll('.ll-player')) {
+        const on = lit.includes(item.dataset.player);
+        item.classList.toggle('ll-player-lit', on);
+        if (on) {
+            item.setAttribute('role', 'button');
+            item.tabIndex = 0;
+        } else {
+            item.removeAttribute('role');
+            item.removeAttribute('tabindex');
+        }
+    }
+}
+
+function drawTradePanel(partners) {
+    byId('ll-actions').hidden = true;
+    const panel = byId('ll-screen');
+    panel.hidden = false;
+    panel.replaceChildren();
+    const row = el('div', 'll-screen-buttons');
+    if (deal === null) {
+        panel.append(el('p', 'll-screen-title', 'Trade: tap a player to trade with.'));
+        for (const id of partners) {
+            row.append(LL.button(LL.nameOf(id), () => pickPartner(id)));
+        }
+    } else {
+        panel.append(el('p', 'll-screen-title', deal.counter
+            ? `Counter ${LL.nameOf(deal.other)}'s offer.` : `Trade with ${LL.nameOf(deal.other)}.`));
+    }
+    row.append(LL.button('Cancel', () => {
+        touch();
+        Screens.close();
+    }, { cls: 'll-button-secondary' }));
+    panel.append(row);
+}
+
+/** Drops what can no longer be traded: a property that changed hands or got buildings, a card used. */
+function pruneDeal(view) {
+    const tradeable = list((view.legal || {}).tradeableSpaces);
+    const keep = (set, owner) => {
+        for (const s of [...set]) {
+            const deed = deedOf(view, s);
+            if (!deed || deed.owner !== owner || !tradeable.includes(s)) {
+                set.delete(s);
+            }
+        }
+    };
+    keep(deal.giveSpaces, view.you);
+    keep(deal.getSpaces, deal.other);
+    const keepCards = (set, owner) => {
+        const held = jailCardsOf(view, owner);
+        for (const c of [...set]) {
+            if (!held.includes(c)) {
+                set.delete(c);
+            }
+        }
+    };
+    keepCards(deal.giveJailCards, view.you);
+    keepCards(deal.getJailCards, deal.other);
+}
+
+/** Both players' boxes side by side; tapping an icon puts it in the offer or takes it out (spec §5.4 step 3). */
+function drawTradeDialog(view) {
+    const focused = document.activeElement && document.activeElement.dataset
+        ? document.activeElement.dataset.llCash : undefined;
+    const body = clear('ll-trade-body');
+    setTitle('tradeDlg', deal.counter ? 'Counter offer' : 'Trade');
+    if (deal.counter) {
+        const timer = el('p', 'll-dlg-timer');
+        timer.append('Time to answer: ', LL.countdown(view.trade.deadline));
+        body.append(timer);
+    }
+    const sides = el('div', 'll-trade-sides');
+    sides.append(sideBox(view, view.you, true), sideBox(view, deal.other, false));
+    body.append(sides);
+    const summary = el('p', 'll-dlg-note');
+    body.append(summary);
+    const send = LL.button(deal.counter ? 'Counter' : 'Offer', sendDeal);
+    body.append(buttons(send, LL.button('Cancel', () => {
+        touch();
+        Screens.close();
+    }, { cls: 'll-button-secondary' })));
+    dealControls = { send, summary };
+    updateDealControls();
+    if (focused) {
+        const input = body.querySelector(`[data-ll-cash="${focused}"]`);
+        if (input) {
+            input.focus();
+        }
+    }
+}
+
+function sideBox(view, playerId, mine) {
+    const box = el('div', 'll-trade-side');
+    box.append(el('div', 'll-trade-name', mine ? `${LL.nameOf(playerId)} (you)` : LL.nameOf(playerId)));
+    const items = el('div', 'll-trade-items');
+    const chosen = mine ? deal.giveSpaces : deal.getSpaces;
+    const tradeable = list((view.legal || {}).tradeableSpaces);
+    const deeds = (view.deeds || []).filter((d) => d.owner === playerId).sort((a, b) => a.space - b.space);
+    for (const deed of deeds) {
+        items.append(deedIcon(deed, tradeable.includes(deed.space), chosen));
+    }
+    const cards = mine ? deal.giveJailCards : deal.getJailCards;
+    for (const card of jailCardsOf(view, playerId)) {
+        items.append(jailCardIcon(card, cards));
+    }
+    if (!items.hasChildNodes()) {
+        items.append(el('p', 'll-trade-none', 'No properties'));
+    }
+    box.append(items);
+
+    const field = mine ? 'giveCash' : 'getCash';
+    const id = `ll-trade-${field}`;
+    const label = el('label', 'll-trade-cash-label', 'Cash');
+    label.htmlFor = id;
+    const input = el('input', 'ui-inputfield ui-inputtext ui-widget ui-state-default ui-corner-all ll-trade-cash');
+    input.id = id;
+    input.type = 'number';
+    input.inputMode = 'numeric';
+    input.min = '0';
+    input.step = '1';
+    input.placeholder = '0';
+    input.dataset.llCash = field;
+    // Your own cash caps your side; the other side shows no cap, nothing hints at their balance (spec §4.4).
+    if (mine) {
+        input.max = String(view.yourCash);
+    }
+    input.value = deal[field] ? String(deal[field]) : '';
+    input.addEventListener('input', () => {
+        let n = cashValue(input.value);
+        const cap = LL.state.view ? LL.state.view.yourCash : 0;
+        if (mine && n > cap) {
+            n = cap;
+            input.value = String(n);
+        }
+        deal[field] = n;
+        updateDealControls();
+    });
+    input.addEventListener('change', () => {
+        input.value = deal[field] ? String(deal[field]) : '';
+        touch();
+    });
+    const cash = el('div', 'll-trade-cash-row');
+    cash.append(label, input);
+    box.append(cash);
+    return box;
+}
+
+/** A property icon (spec §4.3): colour band, short name, house marks, shading when mortgaged. */
+function deedIcon(deed, tradeable, chosen) {
+    const info = spaceInfo(deed.space);
+    const b = el('button', 'll-deed');
+    b.type = 'button';
+    b.title = info.name;
+    const style = Board.groupStyle(info.group);
+    const band = el('span', 'll-deed-band');
+    if (style) {
+        band.style.background = style.color;
+    } else {
+        band.append(Board.smallIcon(info));
+    }
+    b.append(band, el('span', 'll-deed-name', info.name));
+    if (deed.buildings > 0) {
+        const marks = el('span', 'll-deed-houses');
+        if (deed.buildings === HOTEL) {
+            marks.append(el('span', 'll-mark-hotel'));
+        } else {
+            for (let n = 0; n < deed.buildings; n++) {
+                marks.append(el('span', 'll-mark-house'));
+            }
+        }
+        marks.setAttribute('aria-label', buildingWords(deed.buildings === HOTEL ? 0 : deed.buildings,
+            deed.buildings === HOTEL ? 1 : 0));
+        b.append(marks);
+    }
+    if (deed.mortgaged) {
+        b.classList.add('ll-deed-mortgaged');
+        b.append(el('span', 'll-deed-tag', 'mortgaged'));
+    }
+    toggleButton(b, tradeable, chosen, deed.space);
+    return b;
+}
+
+/** A "Get out of jail free" card, shown as a key (spec §4.3); it trades like a property. */
+function jailCardIcon(card, chosen) {
+    const b = el('button', 'll-deed ll-deed-card');
+    b.type = 'button';
+    b.title = 'Get out of jail free';
+    const band = el('span', 'll-deed-band');
+    band.append(Board.smallIcon(null));
+    b.append(band, el('span', 'll-deed-name', 'Jail card'));
+    toggleButton(b, true, chosen, card);
+    return b;
+}
+
+function toggleButton(b, enabled, chosen, value) {
+    b.setAttribute('aria-pressed', String(chosen.has(value)));
+    if (!enabled) {
+        b.disabled = true;
+        b.classList.add('ll-deed-off');
+        return;
+    }
+    b.addEventListener('click', () => {
+        touch();
+        if (chosen.has(value)) {
+            chosen.delete(value);
+        } else {
+            chosen.add(value);
+        }
+        drawTradeDialog(LL.state.view);
+    });
+}
+
+function updateDealControls() {
+    if (!dealControls || !deal) {
+        return;
+    }
+    const view = LL.state.view;
+    const ready = !dealIsEmpty() && deal.giveCash <= view.yourCash;
+    dealControls.send.disabled = !ready;
+    dealControls.send.classList.toggle('ui-state-disabled', !ready);
+    dealControls.summary.textContent = dealIsEmpty() ? 'Tap properties or enter cash to build an offer.'
+        : `You give ${sideWords(deal.giveSpaces, deal.giveCash, deal.giveJailCards)}. `
+            + `You get ${sideWords(deal.getSpaces, deal.getCash, deal.getJailCards)}.`;
+}
+
+function dealIsEmpty() {
+    return deal.giveSpaces.size === 0 && deal.getSpaces.size === 0 && deal.giveJailCards.size === 0
+        && deal.getJailCards.size === 0 && deal.giveCash === 0 && deal.getCash === 0;
+}
+
+/** Offer sends proposeTrade; Counter sends counterTrade, flipped back to the original trader's side. */
+function sendDeal() {
+    const view = LL.state.view;
+    const mine = {
+        giveSpaces: [...deal.giveSpaces].sort((a, b) => a - b),
+        getSpaces: [...deal.getSpaces].sort((a, b) => a - b),
+        giveCash: deal.giveCash,
+        getCash: deal.getCash,
+        giveJailCards: [...deal.giveJailCards],
+        getJailCards: [...deal.getJailCards],
+    };
+    const sent = deal.counter
+        ? LL.send('counterTrade', { terms: yourSide(view, mine) })
+        : LL.send('proposeTrade', { partner: deal.other, terms: mine });
+    if (sent) {
+        if (deal.counter) {
+            onClose = null; // the offer box isn't coming back: the next view hands the trade to the other side
+        }
+        Screens.close();
+    }
+}
+
+/** "Dean offers Strasburg and $200 for your Lititz." — read from the side of the one answering. */
+function offerWords(view) {
+    const t = view.trade;
+    const mine = yourSide(view, t.terms);
+    const offerer = LL.nameOf(t.awaiting === t.trader ? t.partner : t.trader);
+    const gets = sideWords(mine.getSpaces, mine.getCash, mine.getJailCards);
+    const gives = sideWords(mine.giveSpaces, mine.giveCash, mine.giveJailCards);
+    const yours = list(mine.giveSpaces).length > 0 ? 'your ' : '';
+    return `${offerer} offers ${gets} for ${yours}${gives}.`;
+}
+
+function fillOffer(view, onCounter) {
+    const body = clear('ll-offer-body');
+    const legal = view.legal || {};
+    setTitle('offerDlg', view.trade.awaiting === view.trade.trader ? 'Counter offer' : 'Trade offer');
+    body.append(el('p', 'll-dlg-text', offerWords(view)));
+    const timer = el('p', 'll-dlg-timer');
+    timer.append('Time to answer: ', LL.countdown(view.trade.deadline));
+    body.append(timer);
+    // Accept is simply off when the deal can't go through for you; no reason is given (spec §5.4 step 4).
+    body.append(buttons(
+        LL.button('Accept', () => LL.send('acceptTrade'), { disabled: !legal.canAcceptTrade }),
+        LL.button('Decline', () => LL.send('declineTrade'), { cls: 'll-button-secondary' }),
+        LL.button('Counter', onCounter, { cls: 'll-button-secondary' })));
+}
+
+/** Mirrors the server's trade notice: "Strasburg and $200", "nothing". */
+function sideWords(spaces, cash, jailCards) {
+    const parts = [...(spaces || [])].sort((a, b) => a - b).map((s) => spaceInfo(s).name);
+    if (cash > 0) {
+        parts.push(LL.money(cash));
+    }
+    parts.push(...[...(jailCards || [])].map(() => 'a Get out of jail free card'));
+    if (parts.length === 0) {
+        return 'nothing';
+    }
+    return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+function jailCardsOf(view, playerId) {
+    const p = (view.players || []).find((x) => x.id === playerId);
+    return p ? list(p.jailCards) : [];
+}
+
+/** A whole number of dollars, at least 0. */
+function cashValue(text) {
+    const n = Math.floor(Number(text));
+    return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
 // ------------------------------------------------------------------ Mortgage (spec §5.5)
@@ -450,10 +877,7 @@ function showDialog(widgetVar, title, bodyId, text, confirmLabel, onConfirm) {
             onConfirm();
         }),
         cancelButton(widgetVar)));
-    const w = LL.widget(widgetVar);
-    if (w && w.jq) {
-        w.jq.find('.ui-dialog-title').text(title);
-    }
+    setTitle(widgetVar, title);
     showWidget(widgetVar);
 }
 
@@ -469,6 +893,13 @@ function buttons(...items) {
     const row = el('div', 'll-dlg-buttons');
     row.append(...items);
     return row;
+}
+
+function setTitle(widgetVar, title) {
+    const w = LL.widget(widgetVar);
+    if (w && w.jq) {
+        w.jq.find('.ui-dialog-title').text(title);
+    }
 }
 
 function showWidget(widgetVar) {

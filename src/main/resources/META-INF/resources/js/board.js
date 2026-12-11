@@ -149,6 +149,31 @@ export function showPending(bySpace) {
     }
 }
 
+/** A street group's band colour, text colour and label for property icons off the board; null for others. */
+export function groupStyle(group) {
+    return GROUPS[group] || null;
+}
+
+/**
+ * A small SVG key (a "Get out of jail free" card), or the road sign, bulb or tap of a route or utility, for
+ * property icons off the board (spec §4.3). info is a board space, or null for the key.
+ */
+export function smallIcon(info) {
+    const svg = node('svg', { class: 'll-small-icon', width: 24, height: 24, viewBox: '-20 -20 40 40', 'aria-hidden': 'true' });
+    if (!info) {
+        svg.append(icon(0, 0, [
+            ['circle', { cx: -8, cy: 0, r: 8, fill: GOLD }],
+            ['circle', { cx: -8, cy: 0, r: 3, fill: CREAM }],
+            ['path', { d: 'M0-2H17V2H15V8H11V2H8V6H4V2H0z', fill: GOLD }],
+        ]));
+    } else if (info.type === 'ROUTE') {
+        svg.append(roadSign(0, 0));
+    } else if (info.type === 'UTILITY') {
+        svg.append(/water/i.test(info.name) ? tap(0, 0) : bulb(0, 0));
+    }
+    return svg;
+}
+
 /** fn(spaceIndex) is called when a space is tapped (not when the board is dragged or pinched). */
 export function onTap(fn) {
     tapFn = fn;

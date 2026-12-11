@@ -85,13 +85,17 @@ export const LL = {
         }
     },
 
-    /** Plugs in the Mortgage, Build and Sell screens (js/screens.js): the bar and the rent box open them. */
+    /**
+     * Plugs in the Trade, Mortgage, Build and Sell screens (js/screens.js): the bar and the rent box open them, and
+     * it fills the trade offer box.
+     */
     useScreens(module) {
         screens = module;
     },
 
     // Exposed for the screens (js/screens.js and later tasks).
     nameOf,
+    countdown,
     spaceName,
     money,
     growl,
@@ -263,6 +267,7 @@ function renderPlayers(view) {
             continue;
         }
         const item = el('div', 'll-player');
+        item.dataset.player = p.id;
         if (p.id === view.current && view.phase !== 'GAME_OVER') {
             item.classList.add('ll-player-current');
         }
@@ -290,6 +295,9 @@ function timerFor(view, playerId) {
     if (view.phase === 'GAME_OVER') {
         return null;
     }
+    if (view.trade && view.trade.awaiting === playerId) {
+        return view.trade.deadline;
+    }
     if (view.debt && view.debt.debtor === playerId) {
         return view.debt.deadline;
     }
@@ -305,7 +313,14 @@ function renderStatus(view) {
     if (view.phase === 'GAME_OVER') {
         status.textContent = 'Game over';
     } else if (view.phase === 'TRADE_OPEN' && view.trade) {
-        status.textContent = `${nameOf(view.trade.trader)} and ${nameOf(view.trade.partner)} are trading`;
+        const t = view.trade;
+        if (t.awaiting === view.you) {
+            status.textContent = 'Answer the trade offer';
+        } else if (t.trader === view.you || t.partner === view.you) {
+            status.textContent = `Waiting for ${nameOf(t.awaiting)}`;
+        } else {
+            status.textContent = `${nameOf(t.trader)} and ${nameOf(t.partner)} are trading.`;
+        }
     } else if (view.current === view.you) {
         status.textContent = 'Your turn';
         status.classList.add('ll-status-you');
@@ -326,7 +341,7 @@ function renderActions(view) {
         bar.append(button('Call rent', () => LL.send('callRent'), { cls: 'll-call-rent' }));
     }
     if (legal.canTrade) {
-        bar.append(button('Trade', comingSoon));
+        bar.append(button('Trade', () => openScreen('trade')));
     }
     if (nonEmpty(legal.mortgageable) || nonEmpty(legal.payOffable) || nonEmpty(legal.sellable)) {
         bar.append(button('Mortgage', () => openScreen('mortgage')));
@@ -422,6 +437,13 @@ const DIALOGS = [
         fill: fillJail,
     },
     {
+        // The trade offer (or counter) waiting on you; each counter has a new deadline, so a new key.
+        widget: 'offerDlg',
+        key: (v) => (screens && v.trade && v.trade.terms && v.trade.awaiting === v.you && v.phase !== 'GAME_OVER'
+            ? 'offer:' + v.trade.deadline : null),
+        fill: (v) => screens.fillOffer(v, openCounter),
+    },
+    {
         widget: 'resultsDlg',
         reopen: 'Results',
         key: (v) => (v.phase === 'GAME_OVER' && v.results ? 'results' : null),
@@ -513,7 +535,7 @@ function fillRent(view) {
     buttons.append(button('Sell buildings', () => openScreen('sell'),
         { cls: 'll-button-secondary', disabled: !nonEmpty(legal.sellable) }));
     if (legal.canTrade) {
-        buttons.append(button('Trade', comingSoon, { cls: 'll-button-secondary' }));
+        buttons.append(button('Trade', () => openScreen('trade'), { cls: 'll-button-secondary' }));
     }
     body.append(buttons);
 }
@@ -631,31 +653,39 @@ function countdown(deadline) {
 // ------------------------------------------------------------------ helpers
 
 /**
- * Opens the Mortgage, Build or Sell screen (js/screens.js). Opened from the rent box, the box steps aside while the
- * screen is up and comes back when it closes, with Pay lit once the player has raised enough (spec §6.2).
+ * Opens the Trade, Mortgage, Build or Sell screen (js/screens.js). Opened from the rent box, the box steps aside
+ * while the screen is up and comes back when it closes, with Pay lit once the player has raised enough (spec §6.2).
  */
 function openScreen(name) {
     if (!screens) {
         comingSoon();
         return;
     }
-    const rent = DIALOGS.find((d) => d.widget === 'rentDlg');
-    const view = LL.state.view;
-    const key = view ? rent.key(view) : null;
-    const fromRent = key !== null && dismissed.rentDlg !== key;
-    if (fromRent) {
-        dismissed.rentDlg = key;
-        hide('rentDlg');
-    }
-    screens.open(name, { onClose: fromRent ? bringBackRent : null });
+    screens.open(name, { onClose: stepAside('rentDlg') });
 }
 
-function bringBackRent() {
-    delete dismissed.rentDlg;
-    if (LL.state.view) {
-        renderDialogs(LL.state.view, []);
-        renderActions(LL.state.view);
+/** Counter: the offer box steps aside for the Trade box, pre-filled with the offer, and comes back on Cancel. */
+function openCounter() {
+    screens.open('trade', { counter: true, onClose: stepAside('offerDlg') });
+}
+
+/** Hides a dialog that is showing for its situation; returns what brings it back, or null if it wasn't showing. */
+function stepAside(widgetVar) {
+    const d = DIALOGS.find((x) => x.widget === widgetVar);
+    const view = LL.state.view;
+    const key = view ? d.key(view) : null;
+    if (key === null || dismissed[widgetVar] === key) {
+        return null;
     }
+    dismissed[widgetVar] = key;
+    hide(widgetVar);
+    return () => {
+        delete dismissed[widgetVar];
+        if (LL.state.view) {
+            renderDialogs(LL.state.view, []);
+            renderActions(LL.state.view);
+        }
+    };
 }
 
 function comingSoon() {

@@ -1153,6 +1153,9 @@ public final class Game {
         java.util.Set<Integer> tradeable = new java.util.TreeSet<>();
         if (canTrade) {
             players.stream().filter(o -> o.isActive() && o != me).forEach(o -> partners.add(o.id()));
+        }
+        // The one answering an open trade may counter it, so their phone needs the tradeable spaces too.
+        if (canTrade || (trade != null && trade.awaiting().equals(id))) {
             deeds.forEach((space, d) -> {
                 if (player(d.owner()).isActive()
                         && !Buildings.groupHasBuildings(board, deeds, board.space(space).group())) {

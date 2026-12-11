@@ -111,4 +111,24 @@ class PagesTest {
         }
         assertThat(body).contains("js/ll-client.js").contains("js/board.js").contains("js/screens.js").contains(code);
     }
+
+    @Test
+    void gamePageHasTradeDialogs() {
+        GameRegistry.Created created = registry.create("Dean", Pawn.DUCK);
+        String code = created.session().code();
+        created.session().join("Sam", Pawn.CAR, clock.instant());
+        created.session().start(created.host().token(), clock.instant());
+
+        String body = given().redirects().follow(false)
+                .cookie("ll_seat_" + code, created.host().token())
+                .when().get("/game.xhtml?code=" + code).then()
+                .statusCode(200)
+                .extract().asString();
+
+        // PrimeFaces renders a widgetVar as the widget's name in its PrimeFaces.cw(...) call.
+        for (String widget : new String[] {"tradeDlg", "offerDlg"}) {
+            assertThat(body).as("widgetVar " + widget).contains("\"" + widget + "\"");
+        }
+        assertThat(body).contains("id=\"ll-trade-body\"").contains("id=\"ll-offer-body\"");
+    }
 }

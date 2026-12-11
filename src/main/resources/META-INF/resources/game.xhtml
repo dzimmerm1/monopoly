@@ -11,8 +11,8 @@
         <f:event type="preRenderView" listener="#{lobbyBean.enterGame}"/></f:metadata>
     </ui:define>
     <ui:define name="content">
-        <!-- Everything inside is drawn by js/ll-client.js (the board by js/board.js, the Mortgage, Build and Sell
-             screens by js/screens.js) from the latest view. -->
+        <!-- Everything inside is drawn by js/ll-client.js (the board by js/board.js, the Trade, Mortgage, Build
+             and Sell screens by js/screens.js) from the latest view. -->
         <div id="ll-game" class="ll-game" data-code="#{lobbyBean.code}">
             <div id="ll-players" class="ll-players" aria-label="Players"></div>
             <div id="ll-board" class="ll-board"></div>
@@ -80,6 +80,16 @@
         <p:dialog widgetVar="sellDlg" header="Sell buildings" modal="true" closable="true" responsive="true"
                   width="22rem">
             <div id="ll-sell-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="tradeDlg" header="Trade" modal="true" closable="false" responsive="true"
+                  width="40rem">
+            <div id="ll-trade-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="offerDlg" header="Trade offer" modal="true" closable="false" responsive="true"
+                  width="24rem">
+            <div id="ll-offer-body" class="ll-dlg-body"></div>
         </p:dialog>
 
         <p:dialog widgetVar="removedDlg" header="Removed" modal="true" closable="false" draggable="false"

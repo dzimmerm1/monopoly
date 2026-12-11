@@ -216,6 +216,26 @@ class LegalActionsTest {
     }
 
     @Test
+    void answeringPartnerSeesTradeableSpacesForACounter() {
+        Supplier<Game> setup = () -> {
+            Game g = GameFixture.game(2);
+            g.testGiveDeed(9, p(1), 0, false);
+            g.testGiveDeed(5, p(2), 0, false);
+            g.testGiveDeed(1, p(2), 1, false);
+            g.testGiveDeed(3, p(2), 0, false);
+            g.apply(p(1), new Command.ProposeTrade(p(2), new Terms(Set.of(9), Set.of(), 0, 0, List.of(), List.of())), T0);
+            return g;
+        };
+        LegalActions partner = check(setup, p(2), at(1));
+        assertThat(partner.canAnswerTrade()).isTrue();
+        assertThat(partner.canTrade()).isFalse();
+        assertThat(partner.tradePartners()).isEmpty();
+        assertThat(partner.tradeableSpaces()).containsExactlyInAnyOrder(5, 9);
+        LegalActions trader = check(setup, p(1), at(1));
+        assertThat(trader.tradeableSpaces()).isEmpty();
+    }
+
+    @Test
     void debtorSeesPayAndManageOffTurn() {
         Supplier<Game> setup = () -> {
             Game g = GameFixture.game(3, 4, 5);
