@@ -25,6 +25,10 @@ let reconnectTimer = null;
 let stopped = false;
 let board = null;
 let boardReady = false;
+/** True while the board plays a view's dice and moves; views that arrive meanwhile wait in queued. */
+let animating = false;
+/** The latest view that arrived during an animation, with every event that came in since. */
+let queued = null;
 let ticker = null;
 
 /** Dialogs the player closed themselves, by widgetVar → the situation key they closed it for. */
@@ -68,15 +72,15 @@ export const LL = {
     },
 
     /**
-     * Plugs in the board drawing (js/board.js, Task 9). The module gets init(container, boardView, LL) once the
-     * board is known and render(view, events) on every view.
+     * Plugs in the board drawing (js/board.js). The module gets mount(container, boardView) once the board is
+     * known, animate(events) for each view's dice and moves, then render(view).
      */
     useBoard(module) {
         board = module;
         boardReady = false;
         initBoard();
-        if (board && LL.state.view && typeof board.render === 'function') {
-            board.render(LL.state.view, []);
+        if (boardReady && LL.state.view) {
+            board.render(LL.state.view);
         }
     },
 
@@ -146,10 +150,7 @@ function receive(msg) {
             if (msg.view && msg.view.serverNow) {
                 LL.state.offset = Date.parse(msg.view.serverNow) - Date.now();
             }
-            LL.state.view = msg.view;
-            render(msg.view, msg.events || []);
-            emit('view', msg.view);
-            emit('events', msg.events || []);
+            show(msg.view, msg.events || []);
             break;
         case 'rejected':
             growl(msg.reason);
@@ -188,10 +189,46 @@ function setConnectionBanner(down) {
 }
 
 function initBoard() {
-    if (board && !boardReady && LL.state.board && typeof board.init === 'function') {
-        board.init(byId('ll-board'), LL.state.board, LL);
+    if (board && LL.state.board) {
+        board.mount(byId('ll-board'), LL.state.board);
         boardReady = true;
     }
+}
+
+/**
+ * Shows a view: the board first plays its dice and pawn moves, then the whole page is drawn from it. Views that
+ * arrive during the animation are queued and only the latest is drawn, so a quick second roll can't tear the board.
+ */
+function show(view, events, earlier = []) {
+    if (animating) {
+        queued = { view, events: queued ? queued.events.concat(events) : events };
+        return;
+    }
+    if (!board || !boardReady) {
+        present(view, earlier.concat(events));
+        return;
+    }
+    animating = true;
+    Promise.resolve()
+        .then(() => board.animate(events))
+        .catch((err) => console.error(err))
+        .then(() => {
+            animating = false;
+            if (queued) {
+                const next = queued;
+                queued = null;
+                show(next.view, next.events, earlier.concat(events));
+            } else {
+                present(view, earlier.concat(events));
+            }
+        });
+}
+
+function present(view, events) {
+    LL.state.view = view;
+    render(view, events);
+    emit('view', view);
+    emit('events', events);
 }
 
 // ------------------------------------------------------------------ rendering from the view
@@ -204,8 +241,8 @@ function render(view, events) {
     renderNotices(view);
     renderSettings(view);
     renderDialogs(view, events);
-    if (board && boardReady && typeof board.render === 'function') {
-        board.render(view, events);
+    if (board && boardReady) {
+        board.render(view);
     }
     tick();
 }

@@ -11,12 +11,10 @@
         <f:event type="preRenderView" listener="#{lobbyBean.enterGame}"/></f:metadata>
     </ui:define>
     <ui:define name="content">
-        <!-- Everything inside is drawn by js/ll-client.js from the latest view. -->
+        <!-- Everything inside is drawn by js/ll-client.js (the board by js/board.js) from the latest view. -->
         <div id="ll-game" class="ll-game" data-code="#{lobbyBean.code}">
             <div id="ll-players" class="ll-players" aria-label="Players"></div>
-            <div id="ll-board" class="ll-board">
-                <div class="ll-board-placeholder">Board</div>
-            </div>
+            <div id="ll-board" class="ll-board"></div>
             <div class="ll-side flex flex-column gap-2 p-2">
                 <div id="ll-connection" class="ll-connection" role="status" hidden="hidden">Reconnecting…</div>
                 <div class="flex align-items-center gap-2">
@@ -70,6 +68,8 @@
     <ui:define name="scripts">
         <script type="module">
             import { LL } from '#{request.contextPath}/js/ll-client.js';
+            import * as Board from '#{request.contextPath}/js/board.js';
+            LL.useBoard(Board);
             const code = document.getElementById('ll-game').dataset.code;
             // PrimeFaces creates its widgets on jQuery's ready; connect after them.
             if (window.jQuery) { window.jQuery(() => LL.connect(code)); } else { LL.connect(code); }

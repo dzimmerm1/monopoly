@@ -20,31 +20,54 @@ body {
     min-height: 44px;
 }
 
-.ui-button {
+/*
+ * Saga and Arya style buttons with "body .ui-button", which out-specifies a plain ".ui-button". The barn-red
+ * default therefore uses "body .ui-button" too, scoped to buttons without a variant class, so success stays field
+ * green and the theme's secondary, info, warning, help, danger, outlined and flat buttons keep its colours. The
+ * options of a select button keep the theme's white, with the chosen one in barn red.
+ */
+body .ui-button:not(:is(.ui-button-secondary, .ui-button-success, .ui-button-info, .ui-button-warning,
+        .ui-button-help, .ui-button-danger, .ui-button-outlined, .ui-button-flat,
+        .ll-button-secondary)):not(:is(.ui-selectonebutton, .ui-selectmanybutton) > *) {
     background: var(--ll-red);
     border-color: var(--ll-red);
     color: var(--primary-color-text);
 }
 
-.ui-button:enabled:hover,
-.ui-button:enabled:focus {
+body .ui-button:not(:is(.ui-button-secondary, .ui-button-success, .ui-button-info, .ui-button-warning,
+        .ui-button-help, .ui-button-danger, .ui-button-outlined, .ui-button-flat,
+        .ll-button-secondary)):not(:is(.ui-selectonebutton, .ui-selectmanybutton) > *):is(.ui-state-hover, :enabled:hover, :enabled:focus, .ui-state-active) {
     background: #7f2626;
     border-color: #7f2626;
+    color: var(--primary-color-text);
 }
 
-.ui-button:focus-visible {
+body .ui-button.ui-state-focus,
+body .ui-button:focus-visible {
     box-shadow: var(--focus-ring);
 }
 
-.ui-button.ui-button-success {
+body .ui-button.ui-button-success,
+body .ui-button.ll-button-secondary {
     background: var(--ll-green);
     border-color: var(--ll-green);
+    color: #ffffff;
 }
 
-.ui-button.ui-button-success:enabled:hover,
-.ui-button.ui-button-success:enabled:focus {
+body .ui-button.ui-button-success:is(.ui-state-hover, :enabled:hover, :enabled:focus, .ui-state-active),
+body .ui-button.ll-button-secondary:is(.ui-state-hover, :enabled:hover, :enabled:focus, .ui-state-active) {
     background: #3f6135;
     border-color: #3f6135;
+    color: #ffffff;
+}
+
+body .ui-selectonebutton > .ui-button.ui-state-active,
+body .ui-selectmanybutton > .ui-button.ui-state-active,
+body .ui-selectonebutton > .ui-button.ui-state-active:not(.ui-state-disabled):hover,
+body .ui-selectmanybutton > .ui-button.ui-state-active:not(.ui-state-disabled):hover {
+    background: var(--ll-red);
+    border-color: var(--ll-red);
+    color: #ffffff;
 }
 
 .ll-countdown {
@@ -92,14 +115,43 @@ body {
     overflow: hidden;
 }
 
-.ll-board-placeholder {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    opacity: .4;
-    font-size: 1.5rem;
+/* The SVG board (js/board.js). Pinch and pan are handled in script; see applyViewBox for touch-action. */
+.ll-board-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: pan-x pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.ll-board-svg .ll-pawns,
+.ll-board-svg .ll-dice {
+    pointer-events: none;
+}
+
+.ll-board-svg .ll-space {
+    cursor: pointer;
+}
+
+.ll-board-svg .ll-token {
+    transition: transform 120ms ease-out;
+}
+
+/* Trade, Mortgage and Build dim every space but the ones that count, which glow harvest gold. */
+.ll-board-svg .ll-space-off > .ll-shade {
+    fill-opacity: .5;
+}
+
+.ll-board-svg .ll-space-on > .ll-glow {
+    visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ll-board-svg .ll-token {
+        transition: none;
+    }
 }
 
 /* Sideways: players down the left, the board in the middle, everything else on the right. */
@@ -188,13 +240,8 @@ body {
     cursor: default;
 }
 
-.ui-button.ll-button-secondary {
-    background: var(--ll-green);
-    border-color: var(--ll-green);
-}
-
 /* Call rent stands out: big and barn red, with a gold ring. */
-.ui-button.ll-call-rent {
+body .ui-button.ll-call-rent {
     font-size: 1.15rem;
     font-weight: bold;
     background: var(--ll-red);

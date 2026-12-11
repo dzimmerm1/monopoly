@@ -54,6 +54,14 @@ class PagesTest {
     }
 
     @Test
+    void boardScriptServed() {
+        String js = given().when().get("/js/board.js").then().statusCode(200).extract().asString();
+        for (String name : new String[] {"mount", "render", "animate", "highlight", "onTap"}) {
+            assertThat(js).as("exports " + name).containsPattern("export\\s+(async\\s+)?function\\s+" + name + "\\s*\\(");
+        }
+    }
+
+    @Test
     void gamePageWithoutCookieRedirects() {
         String location = given().redirects().follow(false).when().get("/game.xhtml?code=ZZZZZ").then()
                 .statusCode(302)
@@ -94,6 +102,6 @@ class PagesTest {
                 "resultsDlg", "removedDlg"}) {
             assertThat(body).as("widgetVar " + widget).contains("\"" + widget + "\"");
         }
-        assertThat(body).contains("js/ll-client.js").contains(code);
+        assertThat(body).contains("js/ll-client.js").contains("js/board.js").contains(code);
     }
 }
