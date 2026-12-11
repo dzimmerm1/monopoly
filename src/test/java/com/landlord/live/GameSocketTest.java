@@ -1,0 +1,531 @@
+package com.landlord.live;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.landlord.rules.Game;
+import com.landlord.rules.Pawn;
+import com.landlord.rules.PlayerId;
+import com.landlord.rules.RulesTestAccess;
+import com.landlord.session.GameRegistry;
+import com.landlord.session.GameSession;
+import com.landlord.session.InviteCodes;
+import com.landlord.session.Seat;
+import com.landlord.session.SeatTokens;
+import com.landlord.session.SessionTestAccess;
+import io.quarkus.test.common.http.TestHTTPResource;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.websockets.next.BasicWebSocketConnector;
+import io.quarkus.websockets.next.CloseReason;
+import jakarta.enterprise.inject.Instance;
+import jakarta.inject.Inject;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.net.URI;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import static com.landlord.live.PhoneClient.WAIT;
+import static org.assertj.core.api.Assertions.assertThat;
+
+@QuarkusTest
+class GameSocketTest {
+
+    private static final String[] NAMES = {"Dean", "Sam", "Lena", "Ann"};
+    private static final int CHRISTIANA = 3;
+    private static final int QUARRYVILLE = 6;
+    private static final int WILLOW_STREET = 8;
+    private static final int STRASBURG = 9;
+
+    @TestHTTPResource("/")
+    URI base;
+
+    @Inject
+    Instance<BasicWebSocketConnector> connectors;
+
+    @Inject
+    GameRegistry registry;
+
+    @Inject
+    TestClock clock;
+
+    @Inject
+    TestGameFactory factory;
+
+    @Inject
+    Ticker ticker;
+
+    private GameSession session;
+    private final List<Seat> seats = new ArrayList<>();
+    private final List<PhoneClient> phones = new ArrayList<>();
+
+    @BeforeEach
+    void reset() {
+        clock.set(TestClock.T0);
+        factory.reset();
+    }
+
+    @AfterEach
+    void closePhones() {
+        phones.forEach(PhoneClient::close);
+    }
+
+    // ------------------------------------------------------------------ fixture
+
+    /** A started game whose seats p1..pn play in that order; p1 (Dean) is the host. */
+    private void startGame(int players) {
+        String code = new InviteCodes(new SecureRandom()).next();
+        session = new GameSession(code, factory, new SeatTokens(new SecureRandom()), clock.instant());
+        for (int i = 0; i < players; i++) {
+            seats.add(session.join(NAMES[i], Pawn.values()[i], clock.instant()));
+        }
+        SessionTestAccess.register(registry, session);
+        session.start(seats.get(0).token(), clock.instant());
+    }
+
+    private Game game() {
+        return session.game().orElseThrow();
+    }
+
+    private static PlayerId p(int n) {
+        return new PlayerId("p" + n);
+    }
+
+    private PhoneClient connect(String token) {
+        PhoneClient phone = new PhoneClient(connectors.get(), base, session.code(), token);
+        phones.add(phone);
+        return phone;
+    }
+
+    /** Connects player {@code n} and waits for its welcome and first view. */
+    private PhoneClient phone(int n) {
+        PhoneClient phone = connect(seats.get(n - 1).token());
+        phone.next("welcome", WAIT);
+        phone.next("view", WAIT);
+        return phone;
+    }
+
+    /** Connects players 1..n, then waits until everyone's view shows everyone connected. */
+    private List<PhoneClient> phones(int n) {
+        List<PhoneClient> list = new ArrayList<>();
+        for (int i = 1; i <= n; i++) {
+            list.add(connect(seats.get(i - 1).token()));
+        }
+        for (PhoneClient phone : list) {
+            phone.next(m -> "view".equals(m.path("type").asText()) && connectedCount(m) == n, WAIT);
+        }
+        return list;
+    }
+
+    private static int connectedCount(JsonNode viewMessage) {
+        int count = 0;
+        for (JsonNode seat : viewMessage.path("view").path("players")) {
+            if (seat.path("connected").asBoolean()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean seatConnected(JsonNode viewMessage, String id) {
+        for (JsonNode seat : viewMessage.path("view").path("players")) {
+            if (id.equals(seat.path("id").asText())) {
+                return seat.path("connected").asBoolean();
+            }
+        }
+        throw new AssertionError("no seat " + id + " in " + viewMessage);
+    }
+
+    private static boolean hasEvent(JsonNode viewMessage, String type) {
+        for (JsonNode e : viewMessage.path("events")) {
+            if (type.equals(e.path("type").asText())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> notices(JsonNode viewMessage) {
+        List<String> out = new ArrayList<>();
+        viewMessage.path("notices").forEach(n -> out.add(n.asText()));
+        return out;
+    }
+
+    // ------------------------------------------------------------------ tests
+
+    @Test
+    void badTokenIsClosed() {
+        startGame(2);
+        PhoneClient noCookie = connect(null);
+        CloseReason reason = noCookie.awaitClose();
+        assertThat(reason.getCode()).isEqualTo(4401);
+        assertThat(reason.getMessage()).isEqualTo("not a player in this game");
+
+        PhoneClient wrongToken = connect("not-a-real-token");
+        assertThat(wrongToken.awaitClose().getCode()).isEqualTo(4401);
+    }
+
+    @Test
+    void welcomeThenView() {
+        startGame(2);
+        PhoneClient dean = connect(seats.get(0).token());
+
+        JsonNode welcome = dean.next(WAIT);
+        assertThat(welcome.path("type").asText()).isEqualTo("welcome");
+        assertThat(welcome.path("you").asText()).isEqualTo("p1");
+        assertThat(welcome.path("board").path("spaces")).hasSize(40);
+
+        JsonNode view = dean.next(WAIT);
+        assertThat(view.path("type").asText()).isEqualTo("view");
+        assertThat(view.path("view").path("you").asText()).isEqualTo("p1");
+        assertThat(view.path("view").path("yourCash").asInt()).isEqualTo(1500);
+        assertThat(view.path("view").path("serverNow").asText()).isEqualTo(TestClock.T0.toString());
+        assertThat(seatConnected(view, "p1")).isTrue();
+    }
+
+    @Test
+    void rollReachesEveryone() {
+        startGame(3);
+        List<PhoneClient> all = phones(3);
+        factory.push(1, 2);
+
+        all.get(0).send("{\"type\":\"roll\"}");
+
+        List<Long> versions = new ArrayList<>();
+        for (PhoneClient phone : all) {
+            JsonNode view = phone.next(m -> "view".equals(m.path("type").asText()) && hasEvent(m, "DiceRolled"), WAIT);
+            JsonNode rolled = view.path("events").get(0);
+            assertThat(rolled.path("type").asText()).isEqualTo("DiceRolled");
+            assertThat(rolled.path("player").asText()).isEqualTo("p1");
+            assertThat(rolled.path("d1").asInt() + rolled.path("d2").asInt()).isEqualTo(3);
+            assertThat(notices(view)).contains("Dean rolled a 3.");
+            versions.add(view.path("view").path("version").asLong());
+        }
+        assertThat(Set.copyOf(versions)).hasSize(1);
+    }
+
+    @Test
+    void rejectionOnlyToSender() {
+        startGame(3);
+        List<PhoneClient> all = phones(3);
+        all.forEach(PhoneClient::drain);
+
+        all.get(1).send("{\"type\":\"roll\"}");
+
+        JsonNode rejected = all.get(1).next(WAIT);
+        assertThat(rejected.path("type").asText()).isEqualTo("rejected");
+        assertThat(rejected.path("reason").asText()).isEqualTo("not your turn");
+        all.get(0).expectNothing();
+        all.get(2).expectNothing();
+    }
+
+    @Test
+    void unparseableMessageIsRejected() {
+        startGame(2);
+        PhoneClient dean = phones(2).get(0);
+        dean.drain();
+
+        dean.send("{\"type\":\"flyToTheMoon\"}");
+        assertThat(dean.next("rejected", WAIT).path("reason").asText()).isEqualTo("unknown message");
+        dean.send("not json");
+        assertThat(dean.next("rejected", WAIT).path("reason").asText()).isEqualTo("unknown message");
+        dean.send("{\"type\":\"mortgage\"}");
+        assertThat(dean.next("rejected", WAIT).path("reason").asText()).isEqualTo("unknown message");
+    }
+
+    @Test
+    void twoTabsSameSeat() {
+        startGame(2);
+        PhoneClient tabA = phone(1);
+        PhoneClient tabB = phone(1);
+        PhoneClient sam = connect(seats.get(1).token());
+        sam.next(m -> "view".equals(m.path("type").asText()) && connectedCount(m) == 2, WAIT);
+
+        tabA.close();
+        long before = session.version();
+        tabB.send("{\"type\":\"touch\"}");               // either tab may act
+        JsonNode samSees = sam.viewAfter(before);
+        assertThat(seatConnected(samSees, "p1")).isTrue();
+        assertThat(seatConnected(tabB.viewAfter(before), "p1")).isTrue();
+
+        tabB.close();
+        JsonNode away = sam.next(m -> "view".equals(m.path("type").asText()) && !seatConnected(m, "p1"), WAIT);
+        assertThat(seatConnected(away, "p2")).isTrue();
+    }
+
+    @Test
+    void bothTabsGetViews() {
+        startGame(2);
+        PhoneClient tabA = phone(1);
+        PhoneClient tabB = phone(1);
+        phone(2);
+        factory.push(1, 2);
+        long before = session.version();
+
+        tabA.send("{\"type\":\"roll\"}");
+
+        assertThat(hasEvent(tabA.viewAfter(before), "DiceRolled")).isTrue();
+        assertThat(hasEvent(tabB.viewAfter(before), "DiceRolled")).isTrue();
+    }
+
+    @Test
+    void reconnectGetsCurrentState() {
+        startGame(2);
+        List<PhoneClient> all = phones(2);
+        PhoneClient dean = all.get(0);
+        all.get(1).close();
+        dean.next(m -> "view".equals(m.path("type").asText()) && !seatConnected(m, "p2"), WAIT);
+
+        factory.push(1, 2);
+        dean.send("{\"type\":\"roll\"}");
+        JsonNode rolled = dean.next(m -> "view".equals(m.path("type").asText()) && hasEvent(m, "DiceRolled"), WAIT);
+        long rollVersion = rolled.path("view").path("version").asLong();
+
+        PhoneClient samAgain = connect(seats.get(1).token());
+        samAgain.next("welcome", WAIT);
+        JsonNode first = samAgain.next(WAIT);
+        assertThat(first.path("type").asText()).isEqualTo("view");
+        assertThat(first.path("view").path("version").asLong()).isGreaterThan(rollVersion);
+        assertThat(first.path("view").path("lastRoll").get(0).asInt()).isEqualTo(1);
+        assertThat(first.path("view").path("lastRoll").get(1).asInt()).isEqualTo(2);
+        assertThat(first.path("view").path("recentNotices").get(0).asText()).isNotBlank();
+        assertThat(notices(first)).isEmpty();
+    }
+
+    @Test
+    void removedPhoneIsTold() {
+        startGame(3);
+        List<PhoneClient> all = phones(3);
+        PhoneClient lena = all.get(2);
+        long before = session.version();
+
+        all.get(0).send("{\"type\":\"removePlayer\",\"player\":\"p3\"}");
+
+        JsonNode removed = lena.next("removed", WAIT);
+        assertThat(removed.path("message").asText()).isEqualTo("You were removed from the game");
+        lena.awaitClose();
+        JsonNode samSees = all.get(1).viewAfter(before);
+        assertThat(notices(samSees)).contains("Lena was removed from the game.");
+
+        PhoneClient again = connect(seats.get(2).token());
+        assertThat(again.awaitClose().getCode()).isEqualTo(4401);
+    }
+
+    @Test
+    void tickerDrivesForfeit() {
+        startGame(3);
+        List<PhoneClient> all = phones(3);
+        long before = session.version();
+
+        clock.advance(Duration.ofSeconds(31));
+        ticker.tickAll();
+
+        for (PhoneClient phone : all) {
+            JsonNode view = phone.viewAfter(before);
+            assertThat(notices(view)).contains("Dean's turn was forfeited.");
+            assertThat(hasEvent(view, "TurnForfeited")).isTrue();
+            assertThat(view.path("view").path("current").asText()).isEqualTo("p2");
+        }
+    }
+
+    // ------------------------------------------------------------------ cash privacy (Review Focus 1)
+
+    private final Map<String, Set<Integer>> cashHeld = new HashMap<>();
+    private final List<String> rejections = new ArrayList<>();
+
+    private void noteCash() {
+        game().players().forEach(pl -> cashHeld.computeIfAbsent(pl.id().value(), k -> new HashSet<>()).add(pl.cash()));
+    }
+
+    /** Sends an accepted command and waits until every phone has the resulting view. */
+    private void act(List<PhoneClient> all, int sender, String json) {
+        long before = session.version();
+        all.get(sender - 1).send(json);
+        for (PhoneClient phone : all) {
+            phone.viewAfter(before);
+        }
+        noteCash();
+    }
+
+    /** Sends a refused command and returns the reason the sender got. */
+    private String refuse(List<PhoneClient> all, int sender, String json) {
+        all.get(sender - 1).send(json);
+        String reason = all.get(sender - 1).next("rejected", WAIT).path("reason").asText();
+        noteCash();
+        return reason;
+    }
+
+    private JsonNode lastView(PhoneClient phone) {
+        List<JsonNode> history = phone.history();
+        for (int i = history.size() - 1; i >= 0; i--) {
+            if ("view".equals(history.get(i).path("type").asText())) {
+                return history.get(i).path("view");
+            }
+        }
+        throw new AssertionError("no view yet");
+    }
+
+    @Test
+    void noOtherCashInAnyMessage() {
+        startGame(3);
+        Game g = game();
+        RulesTestAccess.setCash(g, p(1), 1237);
+        RulesTestAccess.setCash(g, p(2), 1381);
+        RulesTestAccess.setCash(g, p(3), 1453);
+        RulesTestAccess.giveDeed(g, QUARRYVILLE, p(1), 0, false);
+        RulesTestAccess.giveDeed(g, WILLOW_STREET, p(1), 0, false);
+        RulesTestAccess.giveDeed(g, STRASBURG, p(1), 0, false);
+        noteCash();
+        List<PhoneClient> all = phones(3);
+
+        // Dean buys, builds and mortgages
+        factory.push(1, 2);
+        act(all, 1, "{\"type\":\"roll\"}");
+        act(all, 1, "{\"type\":\"buy\"}");
+        act(all, 1, "{\"type\":\"build\",\"houses\":{\"6\":1,\"8\":1}}");
+        act(all, 1, "{\"type\":\"mortgage\",\"space\":" + CHRISTIANA + "}");
+
+        // Dean asks Sam for more than Sam has: only Sam's Accept is blocked, the trader is never told why
+        act(all, 1, "{\"type\":\"proposeTrade\",\"partner\":\"p2\",\"terms\":{\"getCash\":1400}}");
+        assertThat(lastView(all.get(1)).path("legal").path("canAcceptTrade").asBoolean()).isFalse();
+        assertThat(lastView(all.get(1)).path("trade").path("terms").path("getCash").asInt()).isEqualTo(1400);
+        assertThat(lastView(all.get(2)).path("trade").path("terms").isNull()).isTrue();
+        rejections.add(refuse(all, 2, "{\"type\":\"acceptTrade\"}"));      // Sam's own shortfall
+        act(all, 2, "{\"type\":\"counterTrade\",\"terms\":{\"getCash\":50}}");
+        act(all, 1, "{\"type\":\"counterTrade\",\"terms\":{\"getCash\":1400}}");
+        act(all, 2, "{\"type\":\"declineTrade\"}");
+
+        // A stale offer: Sam's cash drops after his counter, then Dean tries to accept.
+        act(all, 1, "{\"type\":\"proposeTrade\",\"partner\":\"p2\",\"terms\":{\"getCash\":100}}");
+        act(all, 2, "{\"type\":\"counterTrade\",\"terms\":{\"getCash\":100}}");
+        RulesTestAccess.setCash(g, p(2), 97);
+        noteCash();
+        String stale = refuse(all, 1, "{\"type\":\"acceptTrade\"}");
+        rejections.add(stale);
+        // KNOWN LEAK, reported to the controller: the engine's reason tells the trader the deal can't
+        // go through, which here can only mean the partner is short. It names nobody and no amount.
+        assertThat(stale).isEqualTo("the deal is no longer possible");
+        act(all, 1, "{\"type\":\"declineTrade\"}");
+        RulesTestAccess.setCash(g, p(2), 1381);
+        noteCash();
+
+        // Sam lands on Dean's Quarryville; Dean calls rent and Sam pays
+        act(all, 1, "{\"type\":\"endTurn\"}");
+        factory.push(2, 4);
+        act(all, 2, "{\"type\":\"roll\"}");
+        act(all, 1, "{\"type\":\"callRent\"}");
+        act(all, 2, "{\"type\":\"payDebt\"}");
+        act(all, 2, "{\"type\":\"endTurn\"}");
+
+        // Lena waits out the 5-second roll countdown Sam's landing started, draws a card, then her turn
+        // is forfeited by the ticker
+        clock.advance(Duration.ofSeconds(6));
+        factory.push(3, 4);
+        act(all, 3, "{\"type\":\"roll\"}");
+        assertThat(lastView(all.get(0)).path("recentNotices").toString()).contains("Lena drew Market Day");
+        long before = session.version();
+        clock.advance(Duration.ofSeconds(40));
+        ticker.tickAll();
+        for (PhoneClient phone : all) {
+            assertThat(notices(phone.viewAfter(before))).contains("Lena's turn was forfeited.");
+        }
+        noteCash();
+
+        for (int n = 1; n <= 3; n++) {
+            auditPhone(n, all.get(n - 1).history());
+        }
+        assertThat(rejections).contains("not enough cash");
+    }
+
+    private void auditPhone(int n, List<JsonNode> history) {
+        String me = "p" + n;
+        Set<Integer> othersCash = new HashSet<>();
+        cashHeld.forEach((id, values) -> {
+            if (!id.equals(me)) {
+                othersCash.addAll(values);
+            }
+        });
+        List<String> otherNames = new ArrayList<>();
+        for (Seat s : seats) {
+            if (!s.id().value().equals(me)) {
+                otherNames.add(s.nickname());
+                otherNames.add(s.id().value());
+            }
+        }
+        assertThat(history).isNotEmpty();
+        for (JsonNode message : history) {
+            List<String> problems = new ArrayList<>();
+            cashFieldNames(message, "", problems);
+            String type = message.path("type").asText();
+            if ("view".equals(type)) {
+                List<Integer> numbers = new ArrayList<>();
+                numbersIn(message.path("view"), "view", numbers);
+                numbersIn(message.path("events"), "events", numbers);
+                numbers.stream().filter(othersCash::contains)
+                        .forEach(v -> problems.add("another player's cash " + v + " appears"));
+                List<String> texts = new ArrayList<>();
+                message.path("notices").forEach(t -> texts.add(t.asText()));
+                message.path("view").path("recentNotices").forEach(t -> texts.add(t.asText()));
+                for (String t : texts) {
+                    for (int v : othersCash) {
+                        if (t.contains("$" + v)) {
+                            problems.add("notice mentions another player's cash: " + t);
+                        }
+                    }
+                }
+            }
+            if ("rejected".equals(type)) {
+                String reason = message.path("reason").asText().toLowerCase(Locale.ROOT);
+                for (String other : otherNames) {
+                    if (reason.matches(".*\\b" + other.toLowerCase(Locale.ROOT) + "\\b.*")) {
+                        problems.add("rejection mentions " + other + ": " + reason);
+                    }
+                }
+            }
+            assertThat(problems).as("phone %s, message %s", me, message).isEmpty();
+        }
+    }
+
+    /** Ruling R6: only view.yourCash, and the offered amounts in view.trade.terms, may be named like cash. */
+    private static void cashFieldNames(JsonNode node, String path, List<String> problems) {
+        if (node.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> f = fields.next();
+                String name = f.getKey();
+                String child = path.isEmpty() ? name : path + "." + name;
+                if (name.toLowerCase(Locale.ROOT).contains("cash")) {
+                    boolean own = child.equals("view.yourCash");
+                    boolean offered = path.equals("view.trade.terms") && (name.equals("giveCash") || name.equals("getCash"));
+                    if (!own && !offered) {
+                        problems.add("field " + child);
+                    }
+                }
+                cashFieldNames(f.getValue(), child, problems);
+            }
+        } else if (node.isArray()) {
+            node.forEach(e -> cashFieldNames(e, path + "[]", problems));
+        }
+    }
+
+    private static void numbersIn(JsonNode node, String path, List<Integer> out) {
+        if (path.equals("view.results") || path.equals("view.yourCash")) {
+            return;
+        }
+        if (node.isNumber()) {
+            out.add(node.asInt());
+        } else if (node.isObject()) {
+            node.fields().forEachRemaining(f -> numbersIn(f.getValue(), path + "." + f.getKey(), out));
+        } else if (node.isArray()) {
+            node.forEach(e -> numbersIn(e, path + "[]", out));
+        }
+    }
+}
