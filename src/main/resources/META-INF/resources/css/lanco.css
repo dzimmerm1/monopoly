@@ -206,13 +206,6 @@ body .ui-selectmanybutton > .ui-button.ui-state-active:not(.ui-state-disabled):h
     font-style: italic;
 }
 
-@media (prefers-color-scheme: dark) {
-    .ll-players .ll-pawn,
-    .ll-results .ll-pawn {
-        filter: invert(1);
-    }
-}
-
 .ll-status-you {
     color: var(--ll-green);
 }

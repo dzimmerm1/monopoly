@@ -55,6 +55,14 @@ class PagesTest {
         assertThat(svg.split("<symbol", -1).length - 1).isEqualTo(7);
     }
 
+    /** Final review 6: pawns follow the text colour, so they stay visible on Arya's dark background. */
+    @Test
+    void pawnSpriteFollowsTextColour() {
+        String svg = given().when().get("/img/pawns.svg").then().statusCode(200).extract().asString();
+        assertThat(svg).doesNotContain("#3B2F2A");
+        assertThat(svg.split("fill=\"currentColor\"", -1).length - 1).isEqualTo(7);
+    }
+
     @Test
     void boardScriptServed() {
         String js = given().when().get("/js/board.js").then().statusCode(200).extract().asString();
