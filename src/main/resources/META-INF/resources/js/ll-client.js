@@ -1,0 +1,691 @@
+// Lanco Landlords live client: the game socket, the latest view, and the page drawn from it.
+// Plain ES module, no framework. Every redraw starts from the latest view (spec §9.4); buttons come only
+// from view.legal, because the server decides what is allowed.
+
+const BACKOFF_SECONDS = [1, 2, 4, 8];
+const MAX_NOTICES = 20;
+const COMING_SOON = 'Coming soon';
+
+/** Close codes the server uses (live/GameSocket, live/Broadcaster). */
+const CLOSE_NOT_A_PLAYER = 4401;
+const CLOSE_REMOVED = 4403;
+const CLOSE_GAME_GONE = 4404;
+const CLOSE_NOT_STARTED = 4409;
+
+/** Phases in which the current player's 30-second turn timer is running (it pauses otherwise). */
+const TURN_TIMER_PHASES = new Set(['AWAITING_ROLL', 'AWAITING_BUY', 'AWAITING_END']);
+
+const DECK_NAMES = { MARKET_DAY: 'Market Day', TOWN_HALL: 'Town Hall' };
+
+const listeners = { view: [], events: [], rejected: [] };
+let socket = null;
+let gameCode = null;
+let attempt = 0;
+let reconnectTimer = null;
+let stopped = false;
+let board = null;
+let boardReady = false;
+let ticker = null;
+
+/** Dialogs the player closed themselves, by widgetVar → the situation key they closed it for. */
+const dismissed = {};
+/** Dialogs this script is hiding right now, so their onHide isn't taken for the player closing them. */
+const hidingByScript = new Set();
+let cardTimer = null;
+
+export const LL = {
+    /** The latest view, the static board, and the server clock offset in ms (serverNow - receivedAt). */
+    state: { view: null, board: null, you: null, offset: 0 },
+
+    connect(code) {
+        gameCode = code;
+        stopped = false;
+        open();
+        if (!ticker) {
+            ticker = setInterval(tick, 250);
+        }
+    },
+
+    send(type, payload = {}) {
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+            growl('Not connected. Try again in a moment.');
+            return false;
+        }
+        socket.send(JSON.stringify({ ...payload, type }));
+        return true;
+    },
+
+    on(eventName, fn) {
+        if (!listeners[eventName]) {
+            throw new Error('unknown event ' + eventName);
+        }
+        listeners[eventName].push(fn);
+    },
+
+    /** Date.now() on the server's clock, so every phone counts down to the same moment. */
+    now() {
+        return Date.now() + LL.state.offset;
+    },
+
+    /**
+     * Plugs in the board drawing (js/board.js, Task 9). The module gets init(container, boardView, LL) once the
+     * board is known and render(view, events) on every view.
+     */
+    useBoard(module) {
+        board = module;
+        boardReady = false;
+        initBoard();
+        if (board && LL.state.view && typeof board.render === 'function') {
+            board.render(LL.state.view, []);
+        }
+    },
+
+    // Exposed for the screens of later tasks.
+    nameOf,
+    spaceName,
+    money,
+    growl,
+};
+
+// ------------------------------------------------------------------ socket
+
+function open() {
+    clearTimeout(reconnectTimer);
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${scheme}://${location.host}/ws/games/${encodeURIComponent(gameCode)}`);
+    socket = ws;
+    ws.onmessage = (e) => {
+        if (socket === ws) {
+            receive(JSON.parse(e.data));
+        }
+    };
+    ws.onclose = (e) => {
+        if (socket === ws) {
+            closed(e.code);
+        }
+    };
+}
+
+function closed(code) {
+    socket = null;
+    if (stopped) {
+        return;
+    }
+    switch (code) {
+        case CLOSE_NOT_A_PLAYER:
+        case CLOSE_GAME_GONE:
+            stopped = true;
+            location.href = '/index.xhtml';
+            return;
+        case CLOSE_REMOVED:
+            showRemoved();
+            return;
+        case CLOSE_NOT_STARTED:
+            stopped = true;
+            location.href = '/lobby.xhtml?code=' + encodeURIComponent(gameCode);
+            return;
+        default: {
+            const delay = BACKOFF_SECONDS[Math.min(attempt, BACKOFF_SECONDS.length - 1)];
+            attempt++;
+            setConnectionBanner(true);
+            reconnectTimer = setTimeout(open, delay * 1000);
+        }
+    }
+}
+
+function receive(msg) {
+    switch (msg.type) {
+        case 'welcome':
+            attempt = 0;
+            setConnectionBanner(false);
+            LL.state.you = msg.you;
+            LL.state.board = msg.board;
+            initBoard();
+            break;
+        case 'view':
+            if (msg.view && msg.view.serverNow) {
+                LL.state.offset = Date.parse(msg.view.serverNow) - Date.now();
+            }
+            LL.state.view = msg.view;
+            render(msg.view, msg.events || []);
+            emit('view', msg.view);
+            emit('events', msg.events || []);
+            break;
+        case 'rejected':
+            growl(msg.reason);
+            emit('rejected', msg.reason);
+            break;
+        case 'removed':
+            showRemoved();
+            break;
+        default:
+            break;
+    }
+}
+
+function emit(name, arg) {
+    for (const fn of listeners[name]) {
+        try {
+            fn(arg);
+        } catch (err) {
+            console.error(err);
+        }
+    }
+}
+
+function showRemoved() {
+    stopped = true;
+    clearTimeout(reconnectTimer);
+    setConnectionBanner(false);
+    widget('removedDlg')?.show();
+}
+
+function setConnectionBanner(down) {
+    const el = byId('ll-connection');
+    if (el) {
+        el.hidden = !down;
+    }
+}
+
+function initBoard() {
+    if (board && !boardReady && LL.state.board && typeof board.init === 'function') {
+        board.init(byId('ll-board'), LL.state.board, LL);
+        boardReady = true;
+    }
+}
+
+// ------------------------------------------------------------------ rendering from the view
+
+function render(view, events) {
+    renderPlayers(view);
+    renderStatus(view);
+    renderCash(view);
+    renderActions(view);
+    renderNotices(view);
+    renderSettings(view);
+    renderDialogs(view, events);
+    if (board && boardReady && typeof board.render === 'function') {
+        board.render(view, events);
+    }
+    tick();
+}
+
+function renderPlayers(view) {
+    const strip = clear('ll-players');
+    for (const p of view.players) {
+        if (p.status === 'REMOVED') {
+            continue;
+        }
+        const item = el('div', 'll-player');
+        if (p.id === view.current && view.phase !== 'GAME_OVER') {
+            item.classList.add('ll-player-current');
+        }
+        if (p.status === 'BANKRUPT') {
+            item.classList.add('ll-player-bankrupt');
+        }
+        item.append(pawnIcon(p.pawn));
+        const name = el('span', 'll-player-name', p.nickname);
+        item.append(name);
+        if (p.status === 'BANKRUPT') {
+            item.append(el('span', 'll-player-tag', 'bankrupt'));
+        } else if (!p.connected) {
+            item.append(el('span', 'll-player-tag', 'away'));
+        }
+        const deadline = timerFor(view, p.id);
+        if (deadline) {
+            item.append(countdown(deadline));
+        }
+        strip.append(item);
+    }
+}
+
+/** The running timer to show next to a player: the debt timer for a debtor, the turn timer for the current one. */
+function timerFor(view, playerId) {
+    if (view.phase === 'GAME_OVER') {
+        return null;
+    }
+    if (view.debt && view.debt.debtor === playerId) {
+        return view.debt.deadline;
+    }
+    if (playerId === view.current && TURN_TIMER_PHASES.has(view.phase)) {
+        return view.turnDeadline;
+    }
+    return null;
+}
+
+function renderStatus(view) {
+    const status = byId('ll-status');
+    status.classList.remove('ll-status-you');
+    if (view.phase === 'GAME_OVER') {
+        status.textContent = 'Game over';
+    } else if (view.phase === 'TRADE_OPEN' && view.trade) {
+        status.textContent = `${nameOf(view.trade.trader)} and ${nameOf(view.trade.partner)} are trading`;
+    } else if (view.current === view.you) {
+        status.textContent = 'Your turn';
+        status.classList.add('ll-status-you');
+    } else {
+        status.textContent = `${nameOf(view.current)}'s turn`;
+    }
+}
+
+function renderCash(view) {
+    byId('ll-cash').textContent = `Your cash: ${money(view.yourCash)}`;
+}
+
+function renderActions(view) {
+    const bar = clear('ll-actions');
+    const legal = view.legal || {};
+
+    if (view.yourRentWindow) {
+        bar.append(button('Call rent', () => LL.send('callRent'), { cls: 'll-call-rent' }));
+    }
+    if (legal.canTrade) {
+        bar.append(button('Trade', comingSoon));
+    }
+    if (nonEmpty(legal.mortgageable) || nonEmpty(legal.payOffable) || nonEmpty(legal.sellable)) {
+        bar.append(button('Mortgage', comingSoon));
+    }
+    if (nonEmpty(legal.buildable)) {
+        bar.append(button('Build', comingSoon));
+    }
+    if (legal.canRoll) {
+        bar.append(rollButton(legal));
+    }
+    if (legal.canEndTurn) {
+        bar.append(button('End turn', () => LL.send('endTurn')));
+    }
+    // A dialog the player closed can be reopened from the bar while its situation lasts.
+    for (const d of DIALOGS) {
+        if (d.reopen && dismissed[d.widget] !== undefined && dismissed[d.widget] === d.key(view)) {
+            bar.append(button(d.reopen, () => {
+                delete dismissed[d.widget];
+                renderDialogs(LL.state.view, []);
+                renderActions(LL.state.view);
+            }, { cls: 'll-button-secondary' }));
+        }
+    }
+}
+
+/** Roll, Roll again: held back with a 5-second countdown until legal.rollAllowedAt (spec §6.2). */
+function rollButton(legal) {
+    const label = legal.rollIsRollAgain ? 'Roll again' : 'Roll';
+    const b = button(label, () => LL.send('roll'));
+    const allowedAt = instant(legal.rollAllowedAt);
+    if (allowedAt) {
+        b.dataset.llRollAt = allowedAt;
+        b.dataset.llLabel = label;
+    }
+    return b;
+}
+
+function renderNotices(view) {
+    const list = clear('ll-notices');
+    for (const text of (view.recentNotices || []).slice(0, MAX_NOTICES)) {
+        list.append(el('li', 'll-notice', text));
+    }
+}
+
+function renderSettings(view) {
+    const box = clear('ll-settings');
+    if (view.youAreHost && view.phase !== 'GAME_OVER') {
+        const b = button('', () => growl(COMING_SOON), { cls: 'll-icon-button' });
+        b.setAttribute('aria-label', 'Settings');
+        b.title = 'Settings';
+        b.querySelector('.ui-button-text').append(el('span', 'pi pi-cog'));
+        box.append(b);
+    }
+}
+
+// ------------------------------------------------------------------ dialogs
+
+/**
+ * Each dialog shows while its situation lasts. key(view) names the situation (null when there is none), so a
+ * dialog the player closed stays closed until the situation changes; reopen labels the button that brings it back.
+ */
+const DIALOGS = [
+    {
+        widget: 'decisionDlg',
+        key: (v) => {
+            const pending = sorted(v.legal && v.legal.pendingMortgageDecisions);
+            return pending.length ? 'decide:' + pending[0] : null;
+        },
+        fill: fillDecision,
+    },
+    {
+        widget: 'rentDlg',
+        reopen: 'Pay',
+        key: (v) => (v.debt && v.debt.debtor === v.you && v.phase !== 'GAME_OVER'
+            ? `debt:${v.debt.creditor}:${v.debt.amount}:${v.debt.reason}` : null),
+        fill: fillRent,
+    },
+    {
+        widget: 'buyDlg',
+        reopen: 'Buy or pass',
+        key: (v) => (v.legal && v.legal.canBuy ? 'buy:' + positionOf(v, v.you) : null),
+        fill: fillBuy,
+    },
+    {
+        widget: 'jailDlg',
+        reopen: 'Jail options',
+        key: (v) => {
+            const me = seat(v, v.you);
+            const legal = v.legal || {};
+            return me && me.inJail && v.current === v.you && v.phase === 'AWAITING_ROLL'
+                && (legal.canRoll || legal.canPayJailFine || legal.canUseJailCard) ? 'jail' : null;
+        },
+        fill: fillJail,
+    },
+    {
+        widget: 'resultsDlg',
+        reopen: 'Results',
+        key: (v) => (v.phase === 'GAME_OVER' && v.results ? 'results' : null),
+        fill: fillResults,
+    },
+];
+
+function renderDialogs(view, events) {
+    for (const d of DIALOGS) {
+        const key = d.key(view);
+        if (key === null) {
+            delete dismissed[d.widget];
+            hide(d.widget);
+            continue;
+        }
+        if (dismissed[d.widget] === key) {
+            hide(d.widget);
+            continue;
+        }
+        delete dismissed[d.widget];
+        d.fill(view);
+        const w = widget(d.widget);
+        if (w && !w.isVisible()) {
+            w.show();
+        }
+    }
+    for (const e of events) {
+        if (e.type === 'CardDrawn') {
+            showCard(view, e);
+        }
+    }
+}
+
+/** onHide of every dialog: when the player closed it (not this script), keep it closed for this situation. */
+window.LLDialogHidden = (widgetVar) => {
+    if (hidingByScript.has(widgetVar)) {
+        return;
+    }
+    const d = DIALOGS.find((x) => x.widget === widgetVar);
+    const view = LL.state.view;
+    if (d && view) {
+        const key = d.key(view);
+        if (key !== null) {
+            dismissed[widgetVar] = key;
+            renderActions(view);
+        }
+    }
+};
+
+function hide(widgetVar) {
+    const w = widget(widgetVar);
+    if (w && w.isVisible()) {
+        hidingByScript.add(widgetVar);
+        try {
+            w.hide();
+        } finally {
+            hidingByScript.delete(widgetVar);
+        }
+    }
+}
+
+function fillBuy(view) {
+    const body = clear('ll-buy-body');
+    const space = boardSpace(positionOf(view, view.you));
+    const legal = view.legal;
+    body.append(el('p', 'll-dlg-text', `Buy ${space ? space.name : 'this property'} for ${money(space ? space.price : 0)}?`));
+    const buttons = el('div', 'll-dlg-buttons');
+    buttons.append(legal.buyAffordable
+        ? button('Buy', () => LL.send('buy'))
+        : button('Not enough cash', null, { disabled: true }));
+    buttons.append(button('Pass', () => LL.send('pass'), { cls: 'll-button-secondary' }));
+    body.append(buttons);
+}
+
+function fillRent(view) {
+    const body = clear('ll-rent-body');
+    const debt = view.debt;
+    const legal = view.legal || {};
+    body.append(el('p', 'll-dlg-text', debtText(debt)));
+    const timer = el('p', 'll-dlg-timer');
+    timer.append('Time to pay: ', countdown(debt.deadline));
+    body.append(timer);
+    const buttons = el('div', 'll-dlg-buttons');
+    buttons.append(button('Pay', () => LL.send('payDebt'), { disabled: !legal.canPayDebt }));
+    buttons.append(button('Mortgage', comingSoon, { cls: 'll-button-secondary' }));
+    buttons.append(button('Sell buildings', comingSoon, { cls: 'll-button-secondary' }));
+    if (legal.canTrade) {
+        buttons.append(button('Trade', comingSoon, { cls: 'll-button-secondary' }));
+    }
+    body.append(buttons);
+}
+
+/** "Sam called rent. You owe $35 for Strasburg" (spec §6.2); other debts say what they are for. */
+function debtText(debt) {
+    const rentPrefix = 'rent for ';
+    if (debt.creditor && debt.reason && debt.reason.startsWith(rentPrefix)) {
+        return `${nameOf(debt.creditor)} called rent. You owe ${money(debt.amount)} for `
+            + debt.reason.substring(rentPrefix.length);
+    }
+    const to = debt.creditor ? nameOf(debt.creditor) : 'the bank';
+    return `You owe ${money(debt.amount)} to ${to}` + (debt.reason ? ` (${debt.reason})` : '');
+}
+
+function fillJail(view) {
+    const body = clear('ll-jail-body');
+    const legal = view.legal || {};
+    body.append(el('p', 'll-dlg-text', 'You are in jail. Pay $50, use a card, or roll for doubles.'));
+    const buttons = el('div', 'll-dlg-buttons');
+    buttons.append(button('Pay $50', () => LL.send('payJailFine'), { disabled: !legal.canPayJailFine }));
+    if (legal.canUseJailCard) {
+        buttons.append(button('Use card', () => LL.send('useJailCard')));
+    }
+    if (legal.canRoll) {
+        buttons.append(rollButton(legal));
+    }
+    body.append(buttons);
+}
+
+function fillDecision(view) {
+    const body = clear('ll-decision-body');
+    const space = sorted(view.legal.pendingMortgageDecisions)[0];
+    const info = boardSpace(space);
+    const name = info ? info.name : 'this property';
+    const cost = info ? info.mortgageValue : 0;
+    body.append(el('p', 'll-dlg-text',
+        `Pay off the mortgage on ${name} now for ${money(cost)}, or keep it mortgaged?`));
+    const buttons = el('div', 'll-dlg-buttons');
+    buttons.append(button('Pay off now', () => LL.send('decideMortgage', { space, payOffNow: true })));
+    buttons.append(button('Keep mortgaged', () => LL.send('decideMortgage', { space, payOffNow: false }),
+        { cls: 'll-button-secondary' }));
+    body.append(buttons);
+}
+
+/** The final results in order, the winner first, with each liquidation value (spec §7.1). */
+function fillResults(view) {
+    const body = clear('ll-results-body');
+    const table = el('table', 'll-results');
+    const head = el('tr');
+    head.append(el('th', null, '#'), el('th', null, 'Player'), el('th', 'll-num', 'Total'));
+    table.append(head);
+    view.results.forEach((r, i) => {
+        const row = el('tr', i === 0 ? 'll-winner' : null);
+        const who = el('td', 'll-results-player');
+        const p = seat(view, r.player);
+        if (p) {
+            who.append(pawnIcon(p.pawn));
+        }
+        who.append(nameOf(r.player));
+        row.append(el('td', null, String(i + 1)), who, el('td', 'll-num', money(r.liquidationValue)));
+        table.append(row);
+    });
+    body.append(table);
+}
+
+/** Everyone sees the card; only the player who drew it gets OK (spec §6.8). */
+function showCard(view, e) {
+    const body = clear('ll-card-body');
+    const face = el('div', 'll-card-face');
+    face.append(el('div', 'll-card-deck', DECK_NAMES[e.deck] || e.deck));
+    face.append(el('p', 'll-card-text', e.text));
+    body.append(face);
+    clearTimeout(cardTimer);
+    if (e.player === view.you) {
+        const buttons = el('div', 'll-dlg-buttons');
+        buttons.append(button('OK', () => hide('cardDlg')));
+        body.append(buttons);
+    } else {
+        body.append(el('p', 'll-dlg-note', `${nameOf(e.player)} drew this card.`));
+        cardTimer = setTimeout(() => hide('cardDlg'), 6000);
+    }
+    widget('cardDlg')?.show();
+}
+
+// ------------------------------------------------------------------ countdowns
+
+/** Once every 250 ms: countdown text and the roll button's 5-second hold, all on server time. */
+function tick() {
+    const now = LL.now();
+    for (const node of document.querySelectorAll('[data-ll-deadline]')) {
+        const left = secondsLeft(node.dataset.llDeadline, now);
+        node.textContent = left + 's';
+    }
+    for (const b of document.querySelectorAll('[data-ll-roll-at]')) {
+        const left = secondsLeft(b.dataset.llRollAt, now);
+        b.disabled = left > 0;
+        b.classList.toggle('ui-state-disabled', left > 0);
+        b.querySelector('.ui-button-text').textContent = left > 0
+            ? `${b.dataset.llLabel} (${left})` : b.dataset.llLabel;
+    }
+}
+
+function secondsLeft(iso, now) {
+    return Math.max(0, Math.ceil((Date.parse(iso) - now) / 1000));
+}
+
+function countdown(deadline) {
+    const span = el('span', 'll-countdown');
+    span.dataset.llDeadline = deadline;
+    span.textContent = secondsLeft(deadline, LL.now()) + 's';
+    return span;
+}
+
+// ------------------------------------------------------------------ helpers
+
+function comingSoon() {
+    LL.send('touch');
+    growl(COMING_SOON);
+}
+
+function growl(text) {
+    const w = widget('growl');
+    if (w) {
+        w.add({ severity: 'warn', summary: text, detail: '' });
+    } else {
+        console.warn(text);
+    }
+}
+
+function widget(name) {
+    return window.PrimeFaces && window.PrimeFaces.widgets ? window.PrimeFaces.widgets[name] : undefined;
+}
+
+function nameOf(playerId) {
+    const p = seat(LL.state.view, playerId);
+    return p ? p.nickname : '';
+}
+
+function seat(view, playerId) {
+    return view ? view.players.find((p) => p.id === playerId) : undefined;
+}
+
+function positionOf(view, playerId) {
+    const p = seat(view, playerId);
+    return p ? p.position : -1;
+}
+
+function boardSpace(index) {
+    return LL.state.board ? LL.state.board.spaces.find((s) => s.index === index) : undefined;
+}
+
+function spaceName(index) {
+    const s = boardSpace(index);
+    return s ? s.name : '';
+}
+
+function money(amount) {
+    return '$' + Number(amount).toLocaleString('en-US');
+}
+
+/** An Optional<Instant> arrives as the ISO string or null. */
+function instant(value) {
+    return typeof value === 'string' ? value : null;
+}
+
+function nonEmpty(list) {
+    return Array.isArray(list) && list.length > 0;
+}
+
+function sorted(list) {
+    return Array.isArray(list) ? [...list].sort((a, b) => a - b) : [];
+}
+
+function pawnIcon(pawn) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'll-pawn');
+    svg.setAttribute('width', '24');
+    svg.setAttribute('height', '24');
+    svg.setAttribute('viewBox', '0 0 32 32');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS(ns, 'use');
+    use.setAttribute('href', '/img/pawns.svg#pawn-' + pawn);
+    svg.append(use);
+    return svg;
+}
+
+/** A PrimeFaces-styled button. onClick null makes a button that only shows text (e.g. "Not enough cash"). */
+function button(label, onClick, { disabled = false, cls = null } = {}) {
+    const b = el('button', 'ui-button ui-widget ui-corner-all ui-button-text-only ll-button');
+    b.type = 'button';
+    if (cls) {
+        b.classList.add(...cls.split(' '));
+    }
+    b.append(el('span', 'ui-button-text ui-c', label));
+    if (disabled || !onClick) {
+        b.disabled = true;
+        b.classList.add('ui-state-disabled');
+    } else {
+        b.addEventListener('click', onClick);
+    }
+    return b;
+}
+
+function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) {
+        node.className = cls;
+    }
+    if (text !== undefined && text !== null) {
+        node.textContent = text;
+    }
+    return node;
+}
+
+function byId(id) {
+    return document.getElementById(id);
+}
+
+function clear(id) {
+    const node = byId(id);
+    node.replaceChildren();
+    return node;
+}

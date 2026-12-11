@@ -16,7 +16,7 @@ import java.io.Serializable;
 import java.time.InstantSource;
 import java.util.List;
 
-/** Backs lobby.xhtml: the player list, and for the host Start and remove. */
+/** Backs lobby.xhtml (the player list, and for the host Start and remove) and the seat check of game.xhtml. */
 @Named
 @ViewScoped
 public class LobbyBean implements Serializable {
@@ -40,6 +40,23 @@ public class LobbyBean implements Serializable {
         }
         code = HomeService.normalize(code);
         SeatCookies.currentSeatOrRedirect(home, code).ifPresent(seat -> token = seat.token());
+    }
+
+    /**
+     * preRenderView of game.xhtml: the same seat check as the lobby, and a game that hasn't started yet sends
+     * the visitor back to its lobby.
+     */
+    public void enterGame() {
+        if (FacesContext.getCurrentInstance().isPostback()) {
+            return;
+        }
+        code = HomeService.normalize(code);
+        SeatCookies.currentSeatOrRedirect(home, code).ifPresent(seat -> {
+            token = seat.token();
+            if (session().map(s -> s.status() == GameSession.Status.LOBBY).orElse(false)) {
+                SeatCookies.redirect("/lobby.xhtml?code=" + code);
+            }
+        });
     }
 
     /** The poll: leave for the game once it has started, or for the start page if the seat is gone. */

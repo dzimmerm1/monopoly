@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:h="jakarta.faces.html"
+      xmlns:f="jakarta.faces.core"
+      xmlns:ui="jakarta.faces.facelets"
+      xmlns:p="http://primefaces.org/ui">
+<ui:composition template="/WEB-INF/templates/main.xhtml">
+    <ui:define name="title">Lanco Landlords</ui:define>
+    <ui:define name="metadata">
+        <f:metadata><f:viewParam name="code" value="#{lobbyBean.code}"/>
+        <f:event type="preRenderView" listener="#{lobbyBean.enterGame}"/></f:metadata>
+    </ui:define>
+    <ui:define name="content">
+        <!-- Everything inside is drawn by js/ll-client.js from the latest view. -->
+        <div id="ll-game" class="ll-game" data-code="#{lobbyBean.code}">
+            <div id="ll-players" class="ll-players" aria-label="Players"></div>
+            <div id="ll-board" class="ll-board">
+                <div class="ll-board-placeholder">Board</div>
+            </div>
+            <div class="ll-side flex flex-column gap-2 p-2">
+                <div id="ll-connection" class="ll-connection" role="status" hidden="hidden">Reconnecting…</div>
+                <div class="flex align-items-center gap-2">
+                    <div id="ll-status" class="ll-status flex-grow-1 text-xl font-bold" role="status"></div>
+                    <div id="ll-settings" class="ll-settings"></div>
+                </div>
+                <div id="ll-cash" class="ll-cash text-lg"></div>
+                <div id="ll-actions" class="ll-actions flex flex-wrap gap-2"></div>
+                <ol id="ll-notices" class="ll-notices" aria-label="Notices"></ol>
+            </div>
+        </div>
+
+        <p:growl id="ll-growl" widgetVar="growl" life="4000"/>
+
+        <p:dialog widgetVar="buyDlg" header="Buy or pass" modal="true" closable="true" responsive="true"
+                  width="22rem" onHide="window.LLDialogHidden &amp;&amp; LLDialogHidden('buyDlg')">
+            <div id="ll-buy-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="rentDlg" header="Payment due" modal="true" closable="true" responsive="true"
+                  width="24rem" onHide="window.LLDialogHidden &amp;&amp; LLDialogHidden('rentDlg')">
+            <div id="ll-rent-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="cardDlg" header="Card" modal="false" closable="false" responsive="true"
+                  width="22rem" onHide="window.LLDialogHidden &amp;&amp; LLDialogHidden('cardDlg')">
+            <div id="ll-card-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="jailDlg" header="In jail" modal="true" closable="true" responsive="true"
+                  width="22rem" onHide="window.LLDialogHidden &amp;&amp; LLDialogHidden('jailDlg')">
+            <div id="ll-jail-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="decisionDlg" header="Mortgaged property" modal="true" closable="false"
+                  responsive="true" width="24rem"
+                  onHide="window.LLDialogHidden &amp;&amp; LLDialogHidden('decisionDlg')">
+            <div id="ll-decision-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="resultsDlg" header="Final results" modal="true" closable="true" responsive="true"
+                  width="24rem" onHide="window.LLDialogHidden &amp;&amp; LLDialogHidden('resultsDlg')">
+            <div id="ll-results-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="removedDlg" header="Removed" modal="true" closable="false" draggable="false"
+                  responsive="true" width="22rem">
+            <div id="ll-removed-body" class="ll-dlg-body">You were removed from the game</div>
+        </p:dialog>
+    </ui:define>
+    <ui:define name="scripts">
+        <script type="module">
+            import { LL } from '#{request.contextPath}/js/ll-client.js';
+            const code = document.getElementById('ll-game').dataset.code;
+            // PrimeFaces creates its widgets on jQuery's ready; connect after them.
+            if (window.jQuery) { window.jQuery(() => LL.connect(code)); } else { LL.connect(code); }
+        </script>
+    </ui:define>
+</ui:composition>
+</html>

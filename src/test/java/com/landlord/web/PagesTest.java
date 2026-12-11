@@ -1,7 +1,12 @@
 package com.landlord.web;
 
+import com.landlord.rules.Pawn;
+import com.landlord.session.GameRegistry;
 import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
+
+import java.time.InstantSource;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -9,6 +14,12 @@ import static org.hamcrest.Matchers.containsString;
 
 @QuarkusTest
 class PagesTest {
+
+    @Inject
+    GameRegistry registry;
+
+    @Inject
+    InstantSource clock;
 
     @Test
     void indexHasStartAndJoin() {
@@ -40,5 +51,49 @@ class PagesTest {
     void pawnSpriteServed() {
         String svg = given().when().get("/img/pawns.svg").then().statusCode(200).extract().asString();
         assertThat(svg.split("<symbol", -1).length - 1).isEqualTo(7);
+    }
+
+    @Test
+    void gamePageWithoutCookieRedirects() {
+        String location = given().redirects().follow(false).when().get("/game.xhtml?code=ZZZZZ").then()
+                .statusCode(302)
+                .extract().header("Location");
+        assertThat(location).endsWith("/index.xhtml");
+    }
+
+    @Test
+    void gamePageBeforeStartGoesToLobby() {
+        GameRegistry.Created created = registry.create("Dean", Pawn.DUCK);
+        String code = created.session().code();
+        String location = given().redirects().follow(false)
+                .cookie("ll_seat_" + code, created.host().token())
+                .when().get("/game.xhtml?code=" + code).then()
+                .statusCode(302)
+                .extract().header("Location");
+        assertThat(location).endsWith("/lobby.xhtml?code=" + code);
+    }
+
+    @Test
+    void gamePageHasShell() {
+        GameRegistry.Created created = registry.create("Dean", Pawn.DUCK);
+        String code = created.session().code();
+        created.session().join("Sam", Pawn.CAR, clock.instant());
+        created.session().start(created.host().token(), clock.instant());
+
+        String body = given().redirects().follow(false)
+                .cookie("ll_seat_" + code, created.host().token())
+                .when().get("/game.xhtml?code=" + code).then()
+                .statusCode(200)
+                .extract().asString();
+
+        for (String id : new String[] {"ll-players", "ll-board", "ll-status", "ll-cash", "ll-actions",
+                "ll-notices", "ll-settings"}) {
+            assertThat(body).as("id " + id).contains("id=\"" + id + "\"");
+        }
+        for (String widget : new String[] {"buyDlg", "rentDlg", "cardDlg", "jailDlg", "decisionDlg",
+                "resultsDlg", "removedDlg"}) {
+            assertThat(body).as("widgetVar " + widget).contains("\"" + widget + "\"");
+        }
+        assertThat(body).contains("js/ll-client.js").contains(code);
     }
 }

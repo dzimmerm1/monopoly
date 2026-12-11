@@ -57,3 +57,220 @@ body {
     background: var(--ll-cream);
     color: var(--ll-ink);
 }
+
+/* ---------------------------------------------------------------- game page (game.xhtml) */
+
+/* Upright: players on top, then the board, then status, cash, actions and notices (spec §4.2). */
+.ll-game {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+        "players"
+        "board"
+        "side";
+    gap: .5rem;
+    min-height: 100dvh;
+    box-sizing: border-box;
+}
+
+.ll-players { grid-area: players; }
+.ll-board { grid-area: board; }
+.ll-side { grid-area: side; min-width: 0; }
+
+.ll-players {
+    display: flex;
+    flex-direction: row;
+    gap: .25rem;
+    overflow-x: auto;
+    padding: .25rem;
+}
+
+.ll-board {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    position: relative;
+    overflow: hidden;
+}
+
+.ll-board-placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: .4;
+    font-size: 1.5rem;
+}
+
+/* Sideways: players down the left, the board in the middle, everything else on the right. */
+@media (orientation: landscape) {
+    .ll-game {
+        grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr) minmax(12rem, 20rem);
+        grid-template-areas: "players board side";
+        align-items: start;
+    }
+
+    .ll-players {
+        flex-direction: column;
+        overflow-x: visible;
+        overflow-y: auto;
+        max-height: 100dvh;
+    }
+
+    .ll-board {
+        width: min(100%, 100dvh);
+        justify-self: center;
+    }
+
+    .ll-side {
+        max-height: 100dvh;
+        overflow-y: auto;
+    }
+}
+
+.ll-player {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+    min-height: 44px;
+    padding: 0 .5rem;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    white-space: nowrap;
+}
+
+/* The current turn gets a barn-red outline. */
+.ll-player-current {
+    border-color: var(--ll-red);
+}
+
+.ll-player-bankrupt {
+    opacity: .55;
+}
+
+.ll-player-tag {
+    font-size: .8rem;
+    opacity: .7;
+    font-style: italic;
+}
+
+@media (prefers-color-scheme: dark) {
+    .ll-players .ll-pawn,
+    .ll-results .ll-pawn {
+        filter: invert(1);
+    }
+}
+
+.ll-status-you {
+    color: var(--ll-green);
+}
+
+.ll-connection {
+    background: var(--ll-gold);
+    color: var(--ll-ink);
+    padding: .5rem;
+    border-radius: 6px;
+    text-align: center;
+}
+
+.ll-connection[hidden] {
+    display: none;
+}
+
+.ll-button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 1rem;
+    cursor: pointer;
+}
+
+.ll-button.ui-state-disabled {
+    cursor: default;
+}
+
+.ui-button.ll-button-secondary {
+    background: var(--ll-green);
+    border-color: var(--ll-green);
+}
+
+/* Call rent stands out: big and barn red, with a gold ring. */
+.ui-button.ll-call-rent {
+    font-size: 1.15rem;
+    font-weight: bold;
+    background: var(--ll-red);
+    border-color: var(--ll-red);
+    box-shadow: 0 0 0 3px var(--ll-gold);
+    flex-basis: 100%;
+}
+
+.ll-icon-button {
+    padding: 0;
+}
+
+.ll-notices {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: .9rem;
+}
+
+.ll-notice {
+    padding: .25rem 0;
+    border-bottom: 1px solid rgba(127, 127, 127, .2);
+}
+
+.ll-notice:first-child {
+    font-weight: bold;
+}
+
+.ll-dlg-text {
+    font-size: 1.1rem;
+    margin-top: 0;
+}
+
+.ll-dlg-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+
+.ll-card-face {
+    background: var(--ll-cream);
+    color: var(--ll-ink);
+    border-radius: 6px;
+    padding: 1rem;
+    margin-bottom: .75rem;
+}
+
+.ll-card-deck {
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--ll-red);
+}
+
+.ll-results {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.ll-results th,
+.ll-results td {
+    padding: .4rem;
+    text-align: left;
+}
+
+.ll-results .ll-num {
+    text-align: right;
+}
+
+.ll-results-player {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+}
+
+.ll-winner {
+    font-weight: bold;
+    color: var(--ll-green);
+}
