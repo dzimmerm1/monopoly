@@ -44,6 +44,12 @@ const PAWN_COLORS = {
 const OWNABLE = new Set(['STREET', 'ROUTE', 'UTILITY']);
 const ROLL_MS = 800;
 const STEP_MS = 150;
+/**
+ * The most a view's pawn walks may take together. With the 800 ms dice that keeps a roll's animation near 2 s,
+ * well inside the server's 3-second animation allowance (Rules.ANIMATION_ALLOWANCE_SECONDS), so the owner's
+ * 5 seconds to call rent are never spent watching a long walk; long walks just step faster.
+ */
+const WALK_BUDGET_MS = 1200;
 const MAX_SCALE = 3;
 const TAP_SLOP_PX = 10;
 const DOUBLE_TAP_MS = 300;
@@ -117,17 +123,19 @@ export async function animate(events) {
         return;
     }
     const quick = document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const walked = (e, n) => e.type === 'Moved'
+        && !(events[n + 1] && events[n + 1].type === 'WentToJail' && events[n + 1].player === e.player);
+    const totalSteps = events.reduce((sum, e, n) => sum + (walked(e, n) ? walkSteps(e.from, e.to, e.passedStart) : 0), 0);
+    const stepMs = totalSteps > 0 ? Math.min(STEP_MS, WALK_BUDGET_MS / totalSteps) : STEP_MS;
     for (let n = 0; n < events.length; n++) {
         const e = events[n];
         if (e.type === 'DiceRolled') {
             await rollDice(e.d1, e.d2, quick);
         } else if (e.type === 'Moved') {
-            const next = events[n + 1];
-            const toJail = next && next.type === 'WentToJail' && next.player === e.player;
-            if (toJail || quick) {
-                moveToken(e.player, e.to, toJail);
+            if (!walked(e, n) || quick) {
+                moveToken(e.player, e.to, !walked(e, n));
             } else {
-                await walk(e.player, e.from, e.to, e.passedStart);
+                await walk(e.player, e.from, e.to, e.passedStart, stepMs);
             }
         } else if (e.type === 'WentToJail') {
             moveToken(e.player, jailIndex(), true);
@@ -513,19 +521,30 @@ function moveToken(playerId, index, inJail) {
 }
 
 /** Steps the pawn one space at a time; card moves backwards ("go back 3") step backwards. */
-async function walk(playerId, from, to, passedStart) {
+async function walk(playerId, from, to, passedStart, stepMs) {
     const n = boardView.spaces.length;
-    const step = !passedStart && to < from ? -1 : 1;
+    const step = walksBackwards(from, to, passedStart) ? -1 : 1;
     let at = from;
     while (at !== to) {
         at = (at + step + n) % n;
         moveToken(playerId, at, false);
-        await sleep(STEP_MS);
+        await sleep(stepMs);
     }
 }
 
+function walksBackwards(from, to, passedStart) {
+    return !passedStart && to < from;
+}
+
+/** How many spaces walk() steps through. */
+function walkSteps(from, to, passedStart) {
+    const n = boardView.spaces.length;
+    return walksBackwards(from, to, passedStart) ? from - to : (to - from + n) % n;
+}
+
 function pawnUse(pawn, x, y, size) {
-    return node('use', { href: `${SPRITE}#pawn-${pawn}`, x, y, width: size, height: size });
+    // The sprite draws in currentColor; on the cream board pawns stay ink.
+    return node('use', { href: `${SPRITE}#pawn-${pawn}`, x, y, width: size, height: size, color: INK });
 }
 
 // ------------------------------------------------------------------ dice (spec §5.2)

@@ -23,6 +23,10 @@ let gameCode = null;
 let attempt = 0;
 let reconnectTimer = null;
 let stopped = false;
+/** Date.now() when the current socket last received a message (or opened). */
+let lastMessageAt = 0;
+/** Back on screen, a socket silent for longer than this is taken for dead and replaced. */
+const SILENT_SOCKET_MS = 20000;
 let board = null;
 let screens = null;
 let boardReady = false;
@@ -111,8 +115,10 @@ function open() {
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${scheme}://${location.host}/ws/games/${encodeURIComponent(gameCode)}`);
     socket = ws;
+    lastMessageAt = Date.now();
     ws.onmessage = (e) => {
         if (socket === ws) {
+            lastMessageAt = Date.now();
             receive(JSON.parse(e.data));
         }
     };
@@ -122,6 +128,28 @@ function open() {
         }
     };
 }
+
+/**
+ * A phone that slept may hold a socket that died without a close (the server's pings notice it on its side and
+ * show the player as away, spec §9.5). Back on screen, a socket that has been silent too long is replaced.
+ */
+function wakeUp() {
+    if (document.hidden || stopped || !gameCode) {
+        return;
+    }
+    if (socket === null) {
+        open(); // a reconnect was waiting on its back-off; try now
+        return;
+    }
+    if (Date.now() - lastMessageAt > SILENT_SOCKET_MS) {
+        const stale = socket;
+        socket = null; // its close event, if it ever comes, is ignored
+        stale.close();
+        open();
+    }
+}
+
+document.addEventListener('visibilitychange', wakeUp);
 
 function closed(code) {
     socket = null;
@@ -213,6 +241,7 @@ function initBoard() {
  * arrive during the animation are queued and only the latest is drawn, so a quick second roll can't tear the board.
  */
 function show(view, events, earlier = []) {
+    showCallRentNow(view);
     if (animating) {
         queued = { view, events: queued ? queued.events.concat(events) : events };
         return;
@@ -333,55 +362,122 @@ function renderCash(view) {
     byId('ll-cash').textContent = `Your cash: ${money(view.yourCash)}`;
 }
 
+/**
+ * The action bar. Each item has a key naming its label and what it does; a button whose key is unchanged stays the
+ * same DOM node, so a view arriving mid-tap (someone else's move) can't swap the button out from under a finger.
+ */
 function renderActions(view) {
-    const bar = clear('ll-actions');
+    const bar = byId('ll-actions');
+    const kept = new Map();
+    for (const child of bar.children) {
+        if (child.dataset.llKey) {
+            kept.set(child.dataset.llKey, child);
+        }
+    }
+    const nodes = actionItems(view).map(([key, make, update]) => {
+        const node = kept.get(key) || make();
+        node.dataset.llKey = key;
+        if (update) {
+            update(node);
+        }
+        return node;
+    });
+    // Touch only what changed: drop what's gone first, so a kept node is only ever moved when the order changes.
+    const wanted = new Set(nodes);
+    for (const child of [...bar.children]) {
+        if (!wanted.has(child)) {
+            child.remove();
+        }
+    }
+    nodes.forEach((node, i) => {
+        if (bar.children[i] !== node) {
+            bar.insertBefore(node, bar.children[i] || null);
+        }
+    });
+}
+
+/** The bar's items for this view, in order: [key, make()] pairs. */
+function actionItems(view) {
     const legal = view.legal || {};
     const me = seat(view, view.you);
+    const items = [];
 
     if (me && me.status === 'BANKRUPT' && view.phase !== 'GAME_OVER') {
-        bar.append(watching());
-        return;
+        items.push(['watching', watching]);
+        return items;
     }
     if (view.yourRentWindow) {
-        bar.append(button('Call rent', () => LL.send('callRent'), { cls: 'll-call-rent' }));
+        items.push(['callRent', callRentButton]);
     }
     if (legal.canTrade) {
-        bar.append(button('Trade', () => openScreen('trade')));
+        items.push(['trade', () => button('Trade', () => openScreen('trade'))]);
     }
     if (nonEmpty(legal.mortgageable) || nonEmpty(legal.payOffable) || nonEmpty(legal.sellable)) {
-        bar.append(button('Mortgage', () => openScreen('mortgage')));
+        items.push(['mortgage', () => button('Mortgage', () => openScreen('mortgage'))]);
     }
     if (nonEmpty(legal.buildable)) {
-        bar.append(button('Build', () => openScreen('build')));
+        items.push(['build', () => button('Build', () => openScreen('build'))]);
     }
     if (legal.canRoll) {
-        bar.append(rollButton(legal));
+        items.push([`roll:${rollLabel(legal)}`, () => rollButton(legal), (b) => holdRoll(b, legal)]);
     }
     if (legal.canEndTurn) {
-        bar.append(button('End turn', () => LL.send('endTurn')));
+        items.push(['endTurn', () => button('End turn', () => LL.send('endTurn'))]);
     }
     // A dialog the player closed can be reopened from the bar while its situation lasts.
     for (const d of DIALOGS) {
         if (d.reopen && dismissed[d.widget] !== undefined && dismissed[d.widget] === d.key(view)) {
-            bar.append(button(d.reopen, () => {
+            items.push(['reopen:' + d.widget, () => button(d.reopen, () => {
                 delete dismissed[d.widget];
                 renderDialogs(LL.state.view, []);
                 renderActions(LL.state.view);
-            }, { cls: 'll-button-secondary' }));
+            }, { cls: 'll-button-secondary' })]);
         }
     }
+    return items;
+}
+
+function callRentButton() {
+    return button('Call rent', () => LL.send('callRent'), { cls: 'll-call-rent' });
+}
+
+/**
+ * The owner's 5 seconds to call rent run on the server's clock from the landing (spec §6.2), so Call rent goes up
+ * the moment the view arrives, while the board is still playing the dice and the walk; the full redraw follows.
+ */
+function showCallRentNow(view) {
+    const bar = byId('ll-actions');
+    if (!view || !view.yourRentWindow || !bar || bar.querySelector('[data-ll-key="callRent"]')) {
+        return;
+    }
+    const b = callRentButton();
+    b.dataset.llKey = 'callRent';
+    bar.prepend(b);
 }
 
 /** Roll, Roll again: held back with a 5-second countdown until legal.rollAllowedAt (spec §6.2). */
 function rollButton(legal) {
-    const label = legal.rollIsRollAgain ? 'Roll again' : 'Roll';
-    const b = button(label, () => LL.send('roll'));
+    const b = button(rollLabel(legal), () => LL.send('roll'));
+    holdRoll(b, legal);
+    return b;
+}
+
+function rollLabel(legal) {
+    return legal.rollIsRollAgain ? 'Roll again' : 'Roll';
+}
+
+/** Sets (or lifts) the roll button's countdown hold; tick() draws it. */
+function holdRoll(b, legal) {
     const allowedAt = instant(legal.rollAllowedAt);
     if (allowedAt) {
         b.dataset.llRollAt = allowedAt;
-        b.dataset.llLabel = label;
+        b.dataset.llLabel = rollLabel(legal);
+    } else if (b.dataset.llRollAt) {
+        delete b.dataset.llRollAt;
+        b.disabled = false;
+        b.classList.remove('ui-state-disabled');
+        b.querySelector('.ui-button-text').textContent = rollLabel(legal);
     }
-    return b;
 }
 
 function renderNotices(view) {
