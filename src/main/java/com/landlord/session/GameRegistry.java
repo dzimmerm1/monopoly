@@ -46,18 +46,23 @@ public class GameRegistry {
         codes = new InviteCodes(factory.random());
     }
 
-    public GameSession create(String nickname, Pawn pawn) {
+    /** A new session and the seat of its host. */
+    public record Created(GameSession session, Seat host) {
+    }
+
+    public Created create(String nickname, Pawn pawn) {
         Instant now = clock.instant();
         while (true) {
             GameSession session = new GameSession(codes.next(), factory, tokens, now);
             if (sessions.putIfAbsent(session.code(), session) == null) {
+                Seat host;
                 try {
-                    session.join(nickname, pawn, now);
+                    host = session.join(nickname, pawn, now);
                 } catch (RuntimeException e) {
                     sessions.remove(session.code());
                     throw e;
                 }
-                return session;
+                return new Created(session, host);
             }
         }
     }

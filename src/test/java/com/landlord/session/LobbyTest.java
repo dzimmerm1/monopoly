@@ -166,7 +166,7 @@ class LobbyTest {
     @Test
     void registryFindsCaseInsensitively() {
         GameRegistry registry = fx.registry(InstantSource.fixed(T0));
-        GameSession created = registry.create("Dean", Pawn.DUCK);
+        GameSession created = registry.create("Dean", Pawn.DUCK).session();
         assertThat(created.lobby()).hasSize(1);
         assertThat(registry.find(created.code().toLowerCase())).containsSame(created);
         assertThat(registry.find("ZZZZZ")).isEmpty();
@@ -176,9 +176,9 @@ class LobbyTest {
     @Test
     void registryRemovesIdleAfterSixHours() {
         GameRegistry registry = fx.registry(InstantSource.fixed(T0));
-        GameSession idle = registry.create("Dean", Pawn.DUCK);
+        GameSession idle = registry.create("Dean", Pawn.DUCK).session();
         Instant now = T0.plus(Duration.ofHours(6)).plusSeconds(60);
-        GameSession recent = registry.create("Ann", Pawn.CAR);
+        GameSession recent = registry.create("Ann", Pawn.CAR).session();
         recent.join("Bob", Pawn.DOG, now.minus(Duration.ofHours(5).plusMinutes(59)));
         assertThat(Duration.between(recent.lastActivity(), now)).isEqualTo(Duration.ofHours(5).plusMinutes(59));
         registry.removeIdle(now);
