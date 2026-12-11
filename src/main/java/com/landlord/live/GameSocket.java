@@ -37,6 +37,7 @@ public class GameSocket {
     static final CloseReason NOT_A_PLAYER = new CloseReason(4401, "not a player in this game");
     static final CloseReason NOT_STARTED = new CloseReason(4409, "the game hasn't started");
     static final String UNKNOWN_MESSAGE = "unknown message";
+    static final String SOMETHING_WENT_WRONG = "something went wrong";
 
     static final TypedKey<String> CODE = TypedKey.forString("ll.code");
     static final TypedKey<String> PLAYER = TypedKey.forString("ll.player");
@@ -98,6 +99,11 @@ public class GameSocket {
             update = session.get().command(connection.userData().get(TOKEN), command, clock.instant());
         } catch (RejectedException e) {
             broadcaster.reject(connection, e.rejected().reason());
+            return;
+        } catch (RuntimeException e) {
+            // A bug or a malformed value the engine didn't expect: refuse it and keep the socket open.
+            LOG.errorf(e, "command %s from %s in game %s failed", command, connection.userData().get(PLAYER), code);
+            broadcaster.reject(connection, SOMETHING_WENT_WRONG);
             return;
         }
         broadcaster.publish(session.get(), update);

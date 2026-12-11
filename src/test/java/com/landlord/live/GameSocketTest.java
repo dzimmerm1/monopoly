@@ -63,6 +63,9 @@ class GameSocketTest {
     @Inject
     Ticker ticker;
 
+    @Inject
+    Broadcaster broadcaster;
+
     private GameSession session;
     private final List<Seat> seats = new ArrayList<>();
     private final List<PhoneClient> phones = new ArrayList<>();
@@ -241,6 +244,67 @@ class GameSocketTest {
         assertThat(dean.next("rejected", WAIT).path("reason").asText()).isEqualTo("unknown message");
     }
 
+    /** Final review 4: an unexpected server error is refused like any other command and the socket stays open. */
+    @Test
+    void serverErrorIsRejectedAndSocketStaysOpen() {
+        startGame(2);
+        PhoneClient dean = phones(2).get(0);
+        dean.drain();
+
+        // Space 99 is off the board: the engine's board lookup throws instead of refusing.
+        dean.send("{\"type\":\"build\",\"houses\":{\"99\":1}}");
+        assertThat(dean.next("rejected", WAIT).path("reason").asText()).isEqualTo("something went wrong");
+
+        long before = session.version();
+        dean.send("{\"type\":\"touch\"}");
+        assertThat(dean.viewAfter(before)).isNotNull();
+        assertThat(dean.isOpen()).isTrue();
+    }
+
+    /** Final review 3: when publishes race, every phone still gets every one, in version order. */
+    @Test
+    void racingPublishesAllArrive() throws Exception {
+        startGame(3);
+        List<PhoneClient> all = phones(3);
+        all.forEach(PhoneClient::drain);
+        int threads = 8;
+        int each = 25;
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        List<java.util.concurrent.Future<?>> jobs = new ArrayList<>();
+        for (int t = 0; t < threads; t++) {
+            int thread = t;
+            jobs.add(pool.submit(() -> {
+                go.await();
+                for (int i = 0; i < each; i++) {
+                    com.landlord.session.Update u = session.command(seats.get(0).token(),
+                            new com.landlord.rules.Command.Touch(), clock.instant());
+                    broadcaster.publish(session, new com.landlord.session.Update(u.version(), u.events(),
+                            List.of("mark " + thread + "-" + i), u.removed(), u.changed()));
+                }
+                return null;
+            }));
+        }
+        go.countDown();
+        for (java.util.concurrent.Future<?> job : jobs) {
+            job.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        pool.shutdown();
+
+        for (PhoneClient phone : all) {
+            Set<String> marks = new HashSet<>();
+            long lastVersion = -1;
+            while (marks.size() < threads * each) {
+                JsonNode view = phone.next("view", WAIT);
+                long version = view.path("view").path("version").asLong();
+                assertThat(version).as("views arrive in version order").isGreaterThanOrEqualTo(lastVersion);
+                lastVersion = version;
+                marks.addAll(notices(view));
+            }
+            assertThat(marks).hasSize(threads * each);
+        }
+    }
+
     @Test
     void twoTabsSameSeat() {
         startGame(2);
@@ -374,7 +438,7 @@ class GameSocketTest {
             assertThat(withOthersCash).as("phone p%s: only the results carry everyone's cash", n)
                     .singleElement()
                     .satisfies(m -> assertThat(m.path("view").path("phase").asText()).isEqualTo("GAME_OVER"));
-            auditPhone(n, history.stream().filter(m -> !hasEvent(m, "GameOver")).toList());
+            auditPhone(n, history);
         }
     }
 
@@ -523,9 +587,9 @@ class GameSocketTest {
         act(all, 2, "{\"type\":\"payDebt\"}");
         act(all, 2, "{\"type\":\"endTurn\"}");
 
-        // Lena waits out the 5-second roll countdown Sam's landing started, draws a card, then her turn
-        // is forfeited by the ticker
-        clock.advance(Duration.ofSeconds(6));
+        // Lena waits out the roll countdown Sam's landing started (3 s animation allowance + 5 s), draws a card,
+        // then her turn is forfeited by the ticker
+        clock.advance(Duration.ofSeconds(9));
         factory.push(3, 4);
         act(all, 3, "{\"type\":\"roll\"}");
         assertThat(lastView(all.get(0)).path("recentNotices").toString()).contains("Lena drew Market Day");
@@ -559,7 +623,8 @@ class GameSocketTest {
             }
         }
         assertThat(history).isNotEmpty();
-        for (JsonNode message : history) {
+        for (JsonNode received : history) {
+            JsonNode message = withoutResults(received);
             List<String> problems = new ArrayList<>();
             cashFieldNames(message, "", problems);
             String type = message.path("type").asText();
@@ -590,6 +655,24 @@ class GameSocketTest {
             }
             assertThat(problems).as("phone %s, message %s", me, message).isEmpty();
         }
+    }
+
+    /**
+     * A copy of the message without the final results (view.results and the GameOver event's results), the
+     * one place everyone's worth may appear; the rest of a game-over message is audited like any other.
+     */
+    private static JsonNode withoutResults(JsonNode message) {
+        JsonNode copy = message.deepCopy();
+        if (copy.path("view") instanceof com.fasterxml.jackson.databind.node.ObjectNode view) {
+            view.remove("results");
+        }
+        for (JsonNode e : copy.path("events")) {
+            if ("GameOver".equals(e.path("type").asText())
+                    && e instanceof com.fasterxml.jackson.databind.node.ObjectNode gameOver) {
+                gameOver.remove("results");
+            }
+        }
+        return copy;
     }
 
     /**

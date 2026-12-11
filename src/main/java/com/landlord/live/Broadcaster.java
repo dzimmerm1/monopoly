@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Views are built through {@link GameSession#viewFor}, which holds the session lock only while it reads
  * the game. JSON is written after that, and sockets are written last with the non-blocking
- * {@code sendText}, so a slow phone never holds up a game. A player with several open sockets (two tabs)
+ * {@code sendText}, so a slow phone never holds up a game. Publishes to one game run one at a time. A player with several open sockets (two tabs)
  * counts as connected until the last one closes.
  */
 @ApplicationScoped
@@ -139,10 +139,16 @@ public class Broadcaster {
         if (members == null) {
             return;
         }
-        List<Member> targets;
+        // One publish at a time per game, from building the views to handing them to the sockets, so every
+        // socket gets every publish (with its events) in version order. Sends don't block, so holding the
+        // monitor is brief. Lock order: this monitor, then the session lock (inside viewFor and connected).
         synchronized (members) {
-            targets = new ArrayList<>(members.values());
+            publishLocked(s, new ArrayList<>(members.values()), events, notices, removed);
         }
+    }
+
+    private void publishLocked(GameSession s, List<Member> targets, List<Event> events, List<String> notices,
+                               Set<PlayerId> removed) {
         if (targets.isEmpty()) {
             return;
         }
@@ -186,7 +192,7 @@ public class Broadcaster {
         }
     }
 
-    /** Sends a view unless this socket already has a newer one (two publishes can race). */
+    /** Sends a view unless this socket already has a newer one (a reconnect's first view can race a publish). */
     private void sendView(Member m, long version, String text) {
         synchronized (m) {
             if (m.removed || version < m.lastVersion) {
