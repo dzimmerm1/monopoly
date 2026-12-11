@@ -24,6 +24,7 @@ let attempt = 0;
 let reconnectTimer = null;
 let stopped = false;
 let board = null;
+let screens = null;
 let boardReady = false;
 /** True while the board plays a view's dice and moves; views that arrive meanwhile wait in queued. */
 let animating = false;
@@ -84,11 +85,19 @@ export const LL = {
         }
     },
 
-    // Exposed for the screens of later tasks.
+    /** Plugs in the Mortgage, Build and Sell screens (js/screens.js): the bar and the rent box open them. */
+    useScreens(module) {
+        screens = module;
+    },
+
+    // Exposed for the screens (js/screens.js and later tasks).
     nameOf,
     spaceName,
     money,
     growl,
+    button,
+    el,
+    widget,
 };
 
 // ------------------------------------------------------------------ socket
@@ -320,10 +329,10 @@ function renderActions(view) {
         bar.append(button('Trade', comingSoon));
     }
     if (nonEmpty(legal.mortgageable) || nonEmpty(legal.payOffable) || nonEmpty(legal.sellable)) {
-        bar.append(button('Mortgage', comingSoon));
+        bar.append(button('Mortgage', () => openScreen('mortgage')));
     }
     if (nonEmpty(legal.buildable)) {
-        bar.append(button('Build', comingSoon));
+        bar.append(button('Build', () => openScreen('build')));
     }
     if (legal.canRoll) {
         bar.append(rollButton(legal));
@@ -497,8 +506,12 @@ function fillRent(view) {
     body.append(timer);
     const buttons = el('div', 'll-dlg-buttons');
     buttons.append(button('Pay', () => LL.send('payDebt'), { disabled: !legal.canPayDebt }));
-    buttons.append(button('Mortgage', comingSoon, { cls: 'll-button-secondary' }));
-    buttons.append(button('Sell buildings', comingSoon, { cls: 'll-button-secondary' }));
+    buttons.append(button('Mortgage', () => openScreen('mortgage'), {
+        cls: 'll-button-secondary',
+        disabled: !(nonEmpty(legal.mortgageable) || nonEmpty(legal.payOffable) || nonEmpty(legal.sellable)),
+    }));
+    buttons.append(button('Sell buildings', () => openScreen('sell'),
+        { cls: 'll-button-secondary', disabled: !nonEmpty(legal.sellable) }));
     if (legal.canTrade) {
         buttons.append(button('Trade', comingSoon, { cls: 'll-button-secondary' }));
     }
@@ -616,6 +629,34 @@ function countdown(deadline) {
 }
 
 // ------------------------------------------------------------------ helpers
+
+/**
+ * Opens the Mortgage, Build or Sell screen (js/screens.js). Opened from the rent box, the box steps aside while the
+ * screen is up and comes back when it closes, with Pay lit once the player has raised enough (spec §6.2).
+ */
+function openScreen(name) {
+    if (!screens) {
+        comingSoon();
+        return;
+    }
+    const rent = DIALOGS.find((d) => d.widget === 'rentDlg');
+    const view = LL.state.view;
+    const key = view ? rent.key(view) : null;
+    const fromRent = key !== null && dismissed.rentDlg !== key;
+    if (fromRent) {
+        dismissed.rentDlg = key;
+        hide('rentDlg');
+    }
+    screens.open(name, { onClose: fromRent ? bringBackRent : null });
+}
+
+function bringBackRent() {
+    delete dismissed.rentDlg;
+    if (LL.state.view) {
+        renderDialogs(LL.state.view, []);
+        renderActions(LL.state.view);
+    }
+}
 
 function comingSoon() {
     LL.send('touch');

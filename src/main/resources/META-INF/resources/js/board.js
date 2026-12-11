@@ -60,6 +60,8 @@ const tokens = new Map();
 let latest = null;
 let tapFn = null;
 let lit = { spaces: null, mode: null };
+/** Space index → buildings the player has tapped on the Build screen but not confirmed yet. */
+let pendingBuildings = {};
 let vb = { x: 0, y: 0, s: SIZE };
 
 // ------------------------------------------------------------------ public API
@@ -96,7 +98,7 @@ export function render(view) {
     const deedAt = new Map((view.deeds || []).map((d) => [d.space, d]));
     for (const s of spaces) {
         if (s.dyn) {
-            drawDeed(s, deedAt.get(s.info.index), pawnOf);
+            drawDeed(s, deedAt.get(s.info.index), pawnOf, pendingBuildings[s.info.index] || 0);
         }
     }
     drawPawns(view);
@@ -137,6 +139,14 @@ export async function animate(events) {
 export function highlight(spaceSet, mode) {
     lit = { spaces: mode ? new Set(spaceSet || []) : null, mode: mode || null };
     applyHighlight();
+}
+
+/** Draws these unconfirmed buildings ({space: count}) faded on top of the view's; {} clears them. */
+export function showPending(bySpace) {
+    pendingBuildings = bySpace || {};
+    if (latest) {
+        render(latest);
+    }
 }
 
 /** fn(spaceIndex) is called when a space is tapped (not when the board is dragged or pinched). */
@@ -369,17 +379,19 @@ function coin(x, y) {
 
 // ------------------------------------------------------------------ deeds: houses, hotel, mortgage, owner
 
-function drawDeed(s, deed, pawnOf) {
+/** Draws the deed's buildings plus `extra` pending ones (faded until the build is confirmed). */
+function drawDeed(s, deed, pawnOf, extra = 0) {
     s.dyn.replaceChildren();
     if (!deed) {
         return;
     }
-    if (deed.buildings === 5) {
-        s.dyn.append(house(SIDE / 2 - 13, 1, 26, 18, RED, 'll-hotel'));
+    const total = deed.buildings + extra;
+    if (total === 5) {
+        s.dyn.append(faded(house(SIDE / 2 - 13, 1, 26, 18, RED, 'll-hotel'), extra > 0));
     } else {
-        for (let n = 0; n < deed.buildings; n++) {
-            const x = SIDE / 2 - (deed.buildings * 16 - 4) / 2 + n * 16;
-            s.dyn.append(house(x, 2, 12, 12, '#4F7942', 'll-house'));
+        for (let n = 0; n < total; n++) {
+            const x = SIDE / 2 - (total * 16 - 4) / 2 + n * 16;
+            s.dyn.append(faded(house(x, 2, 12, 12, '#4F7942', 'll-house'), n >= deed.buildings));
         }
     }
     if (deed.mortgaged) {
@@ -393,6 +405,14 @@ function drawDeed(s, deed, pawnOf) {
         owner.append(pawnUse(pawn, -5, -5, 10));
         s.dyn.append(owner);
     }
+}
+
+function faded(shape, pending) {
+    if (pending) {
+        shape.classList.add('ll-pending');
+        shape.setAttribute('opacity', '0.45');
+    }
+    return shape;
 }
 
 function house(x, y, w, h, fill, cls) {

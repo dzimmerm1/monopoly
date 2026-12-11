@@ -62,6 +62,13 @@ class PagesTest {
     }
 
     @Test
+    void screensScriptServed() {
+        String js = given().when().get("/js/screens.js").then().statusCode(200).extract().asString();
+        assertThat(js).as("exports nextBuildable").containsPattern("export\\s+function\\s+nextBuildable\\s*\\(");
+        assertThat(js).as("exports Screens").containsPattern("export\\s+const\\s+Screens\\b");
+    }
+
+    @Test
     void gamePageWithoutCookieRedirects() {
         String location = given().redirects().follow(false).when().get("/game.xhtml?code=ZZZZZ").then()
                 .statusCode(302)
@@ -95,13 +102,13 @@ class PagesTest {
                 .extract().asString();
 
         for (String id : new String[] {"ll-players", "ll-board", "ll-status", "ll-cash", "ll-actions",
-                "ll-notices", "ll-settings"}) {
+                "ll-notices", "ll-settings", "ll-screen"}) {
             assertThat(body).as("id " + id).contains("id=\"" + id + "\"");
         }
         for (String widget : new String[] {"buyDlg", "rentDlg", "cardDlg", "jailDlg", "decisionDlg",
-                "resultsDlg", "removedDlg"}) {
+                "resultsDlg", "removedDlg", "mortgageDlg", "sellAllDlg", "buildConfirmDlg", "sellDlg"}) {
             assertThat(body).as("widgetVar " + widget).contains("\"" + widget + "\"");
         }
-        assertThat(body).contains("js/ll-client.js").contains("js/board.js").contains(code);
+        assertThat(body).contains("js/ll-client.js").contains("js/board.js").contains("js/screens.js").contains(code);
     }
 }

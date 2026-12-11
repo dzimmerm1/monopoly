@@ -321,3 +321,27 @@ body .ui-button.ll-call-rent {
     font-weight: bold;
     color: var(--ll-green);
 }
+
+/* Mortgage, Build and Sell screens (js/screens.js) take the action bar's place while they are open. */
+.ll-actions[hidden],
+.ll-screen[hidden] {
+    display: none !important;
+}
+
+.ll-screen-title {
+    font-weight: bold;
+    margin: 0;
+}
+
+.ll-screen-note {
+    margin: 0;
+    color: var(--ll-red);
+    font-weight: bold;
+}
+
+.ll-screen-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-top: .5rem;
+}

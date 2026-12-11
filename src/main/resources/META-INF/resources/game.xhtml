@@ -11,7 +11,8 @@
         <f:event type="preRenderView" listener="#{lobbyBean.enterGame}"/></f:metadata>
     </ui:define>
     <ui:define name="content">
-        <!-- Everything inside is drawn by js/ll-client.js (the board by js/board.js) from the latest view. -->
+        <!-- Everything inside is drawn by js/ll-client.js (the board by js/board.js, the Mortgage, Build and Sell
+             screens by js/screens.js) from the latest view. -->
         <div id="ll-game" class="ll-game" data-code="#{lobbyBean.code}">
             <div id="ll-players" class="ll-players" aria-label="Players"></div>
             <div id="ll-board" class="ll-board"></div>
@@ -23,6 +24,7 @@
                 </div>
                 <div id="ll-cash" class="ll-cash text-lg"></div>
                 <div id="ll-actions" class="ll-actions flex flex-wrap gap-2"></div>
+                <div id="ll-screen" class="ll-screen" hidden="hidden" aria-live="polite"></div>
                 <ol id="ll-notices" class="ll-notices" aria-label="Notices"></ol>
             </div>
         </div>
@@ -60,6 +62,26 @@
             <div id="ll-results-body" class="ll-dlg-body"></div>
         </p:dialog>
 
+        <p:dialog widgetVar="mortgageDlg" header="Mortgage" modal="true" closable="true" responsive="true"
+                  width="22rem">
+            <div id="ll-mortgage-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="sellAllDlg" header="Sell buildings" modal="true" closable="true" responsive="true"
+                  width="22rem">
+            <div id="ll-sellall-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="buildConfirmDlg" header="Build" modal="true" closable="true" responsive="true"
+                  width="22rem">
+            <div id="ll-buildconfirm-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
+        <p:dialog widgetVar="sellDlg" header="Sell buildings" modal="true" closable="true" responsive="true"
+                  width="22rem">
+            <div id="ll-sell-body" class="ll-dlg-body"></div>
+        </p:dialog>
+
         <p:dialog widgetVar="removedDlg" header="Removed" modal="true" closable="false" draggable="false"
                   responsive="true" width="22rem">
             <div id="ll-removed-body" class="ll-dlg-body">You were removed from the game</div>
@@ -69,7 +91,9 @@
         <script type="module">
             import { LL } from '#{request.contextPath}/js/ll-client.js';
             import * as Board from '#{request.contextPath}/js/board.js';
+            import { Screens } from '#{request.contextPath}/js/screens.js';
             LL.useBoard(Board);
+            LL.useScreens(Screens);
             const code = document.getElementById('ll-game').dataset.code;
             // PrimeFaces creates its widgets on jQuery's ready; connect after them.
             if (window.jQuery) { window.jQuery(() => LL.connect(code)); } else { LL.connect(code); }
