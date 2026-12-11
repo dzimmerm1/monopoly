@@ -31,6 +31,8 @@ public final class Game {
     private PlayerId host;
     private int currentIndex;
     private Phase turnPhase = Phase.AWAITING_ROLL;
+    /** Final standings, set when the game ends. */
+    private List<Result> finalResults;
     private int bankHouses = Rules.BANK_HOUSES;
     private int bankHotels = Rules.BANK_HOTELS;
     private int[] lastRoll = {0, 0};
@@ -393,6 +395,7 @@ public final class Game {
     }
 
     void endGame(List<Result> results) {
+        finalResults = List.copyOf(results);
         turnPhase = Phase.GAME_OVER;
         trade = null;
         debt = null;
@@ -1373,6 +1376,9 @@ public final class Game {
     public int bankHotels() { return bankHotels; }
 
     public Instant turnDeadline() { return turnDeadline; }
+
+    /** The final standings, or null until the game is over. */
+    public List<Result> results() { return finalResults; }
 
     public Optional<Instant> rollAllowedAt() { return Optional.ofNullable(rollAllowedAt); }
 
