@@ -104,6 +104,13 @@ let mortgageAfterSale = null;
 let deal = null;
 /** Trade: the Offer button and the summary line, updated in place while cash is typed. */
 let dealControls = null;
+/**
+ * Trade: an offer or counter sent but not yet seen in a view, {deal, offerDeadline, restore}. If the server
+ * refuses it, the deal is kept to fix and resend, and a counter's offer box comes back (restore).
+ */
+let sentDeal = null;
+/** Trade: a refused deal, {deal, offerDeadline}, that the next Trade or Counter starts from. */
+let keptDeal = null;
 let wired = false;
 
 export const Screens = {
@@ -122,7 +129,7 @@ export const Screens = {
         mode = name;
         taps = [];
         mortgageAfterSale = null;
-        deal = name === 'trade' && options.counter ? counterDeal(LL.state.view) : null;
+        deal = name === 'trade' ? startingDeal(LL.state.view, options.counter === true) : null;
         Board.showPending({});
         touch();
         refresh();
@@ -174,13 +181,17 @@ function wire() {
     }
     wired = true;
     Board.onTap(tapped);
-    LL.on('view', () => {
+    LL.on('view', (view) => {
+        if (sentDeal && dealLanded(view, sentDeal)) {
+            sentDeal = null;
+        }
         if (mode !== null) {
             refresh();
         }
     });
     LL.on('rejected', () => {
         mortgageAfterSale = null;
+        dealRefused();
     });
     // Trade: the brightened names in the players' strip pick the partner.
     const strip = byId('ll-players');
@@ -589,11 +600,61 @@ function sendDeal() {
         ? LL.send('counterTrade', { terms: yourSide(view, mine) })
         : LL.send('proposeTrade', { partner: deal.other, terms: mine });
     if (sent) {
+        sentDeal = {
+            deal,
+            offerDeadline: deal.counter ? view.trade.deadline : null,
+            restore: deal.counter ? onClose : null,
+        };
         if (deal.counter) {
-            onClose = null; // the offer box isn't coming back: the next view hands the trade to the other side
+            onClose = null; // the offer box isn't coming back unless the counter is refused (dealRefused)
         }
         Screens.close();
     }
+}
+
+/** Whether a view shows the sent deal arrived: a counter handed the trade on, a proposal opened one. */
+function dealLanded(view, sent) {
+    const t = view.trade;
+    if (sent.deal.counter) {
+        return !(t && t.awaiting === view.you && t.deadline === sent.offerDeadline);
+    }
+    return Boolean(t && t.trader === view.you);
+}
+
+/**
+ * The server refused the offer or counter just sent: keep the deal so it can be fixed and resent. A counter's offer
+ * box comes back (Counter then starts from the kept deal); a proposal reopens the Trade box if no screen is open.
+ */
+function dealRefused() {
+    const sent = sentDeal;
+    if (!sent) {
+        return;
+    }
+    sentDeal = null;
+    keptDeal = { deal: sent.deal, offerDeadline: sent.offerDeadline };
+    if (sent.deal.counter) {
+        if (sent.restore) {
+            sent.restore();
+        }
+    } else if (mode === null) {
+        Screens.open('trade');
+    }
+}
+
+/** The deal a Trade box opens with: a kept refused deal that still fits, else the open offer (Counter) or none. */
+function startingDeal(view, counter) {
+    const kept = keptDeal;
+    keptDeal = null;
+    if (kept && view && kept.deal.counter === counter) {
+        const t = view.trade;
+        const fits = counter
+            ? t && t.awaiting === view.you && t.deadline === kept.offerDeadline
+            : list(view.legal && view.legal.tradePartners).includes(kept.deal.other);
+        if (fits) {
+            return kept.deal;
+        }
+    }
+    return counter ? counterDeal(view) : null;
 }
 
 /** "Dean offers Strasburg and $200 for your Lititz." — read from the side of the one answering. */
@@ -677,8 +738,12 @@ function askMortgage(space) {
 
 function askPayOff(space) {
     const info = spaceInfo(space);
+    const legal = (LL.state.view && LL.state.view.legal) || {};
+    // While a transferred mortgage's 30-second decision is open it pays off at par (Game.payOffCost).
+    const atPar = (legal.pendingMortgageDecisions || []).includes(space);
+    const cost = atPar ? info.mortgageValue : payOffCost(info);
     showDialog('mortgageDlg', 'Pay off mortgage', 'll-mortgage-body',
-        `Pay off ${info.name} for ${LL.money(payOffCost(info))}?`,
+        `Pay off ${info.name} for ${LL.money(cost)}?`,
         'Pay off', () => LL.send('payOff', { space }));
 }
 
@@ -705,7 +770,7 @@ function askSellAll(view, space) {
         });
 }
 
-/** The engine's Game.payOffCost: the mortgage value plus 10%, rounded up. */
+/** The engine's Game.payOffCost outside an at-par window: the mortgage value plus 10%, rounded up. */
 function payOffCost(info) {
     return info.mortgageValue + Math.floor((info.mortgageValue + 9) / 10);
 }
