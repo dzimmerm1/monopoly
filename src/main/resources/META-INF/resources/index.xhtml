@@ -1,15 +1,53 @@
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml"
       xmlns:h="jakarta.faces.html"
+      xmlns:f="jakarta.faces.core"
+      xmlns:ui="jakarta.faces.facelets"
       xmlns:p="http://primefaces.org/ui">
-<h:head>
-    <title>Lanco Landlords</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1"/>
-    <link rel="stylesheet" href="#{request.contextPath}/webjars/primeflex/3.3.1/primeflex.min.css"/>
-</h:head>
-<h:body>
-    <div class="flex justify-content-center p-4">
-        <p:outputLabel value="Lanco Landlords"/>
-    </div>
-</h:body>
+<ui:composition template="/WEB-INF/templates/main.xhtml">
+    <ui:define name="title">Lanco Landlords</ui:define>
+    <ui:define name="content">
+        <div class="p-3 mx-auto" style="max-width: 56rem">
+            <h1 class="text-center">Lanco Landlords</h1>
+            <p:messages id="msgs" closable="true"/>
+            <div class="grid">
+                <div class="col-12 md:col-6">
+                    <h:form id="startForm" class="card surface-card shadow-2 border-round p-4">
+                        <h2 class="mt-0">Start a game</h2>
+                        <div class="flex flex-column gap-3">
+                            <p:outputLabel for="startNick" value="Your nickname"/>
+                            <p:inputText id="startNick" value="#{homeBean.startNickname}" maxlength="16"
+                                         styleClass="w-full ll-tap"/>
+                            <p:outputLabel for="startPawn" value="Your icon"/>
+                            <p:selectOneButton id="startPawn" value="#{homeBean.startPawn}">
+                                <f:selectItems value="#{homeBean.startPawns}"/>
+                            </p:selectOneButton>
+                            <p:commandButton id="newGame" value="New game" action="#{homeBean.start}" ajax="false"/>
+                        </div>
+                    </h:form>
+                </div>
+                <div class="col-12 md:col-6">
+                    <h:form id="joinForm" class="card surface-card shadow-2 border-round p-4">
+                        <h2 class="mt-0">Join a game</h2>
+                        <div class="flex flex-column gap-3">
+                            <p:outputLabel for="joinCode" value="Invite code"/>
+                            <p:inputText id="joinCode" value="#{homeBean.joinCode}" maxlength="5"
+                                         autocapitalize="characters" autocomplete="off" styleClass="w-full ll-tap">
+                                <p:ajax event="keyup" listener="#{homeBean.codeChanged}" update="joinPawn"/>
+                            </p:inputText>
+                            <p:outputLabel for="joinNick" value="Your nickname"/>
+                            <p:inputText id="joinNick" value="#{homeBean.joinNickname}" maxlength="16"
+                                         styleClass="w-full ll-tap"/>
+                            <p:outputLabel for="joinPawn" value="Your icon"/>
+                            <p:selectOneButton id="joinPawn" value="#{homeBean.joinPawn}">
+                                <f:selectItems value="#{homeBean.joinPawns}"/>
+                            </p:selectOneButton>
+                            <p:commandButton id="joinGame" value="Join" action="#{homeBean.join}" ajax="false"/>
+                        </div>
+                    </h:form>
+                </div>
+            </div>
+        </div>
+    </ui:define>
+</ui:composition>
 </html>

@@ -1,0 +1,512 @@
+:root {
+    --ll-red: #9B2F2F;
+    --ll-green: #4F7942;
+    --ll-cream: #F5EFE0;
+    --ll-ink: #3B2F2A;
+    --ll-gold: #D9A21B;
+
+    --primary-color: var(--ll-red);
+    --primary-color-text: #ffffff;
+    --focus-ring: 0 0 0 0.2rem rgba(217, 162, 27, 0.6);
+}
+
+body {
+    margin: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.ui-button,
+.ll-tap {
+    min-height: 44px;
+}
+
+/*
+ * Saga and Arya style buttons with "body .ui-button", which out-specifies a plain ".ui-button". The barn-red
+ * default therefore uses "body .ui-button" too, scoped to buttons without a variant class, so success stays field
+ * green and the theme's secondary, info, warning, help, danger, outlined and flat buttons keep its colours. The
+ * options of a select button keep the theme's white, with the chosen one in barn red.
+ */
+body .ui-button:not(:is(.ui-button-secondary, .ui-button-success, .ui-button-info, .ui-button-warning,
+        .ui-button-help, .ui-button-danger, .ui-button-outlined, .ui-button-flat,
+        .ll-button-secondary)):not(:is(.ui-selectonebutton, .ui-selectmanybutton) > *) {
+    background: var(--ll-red);
+    border-color: var(--ll-red);
+    color: var(--primary-color-text);
+}
+
+body .ui-button:not(:is(.ui-button-secondary, .ui-button-success, .ui-button-info, .ui-button-warning,
+        .ui-button-help, .ui-button-danger, .ui-button-outlined, .ui-button-flat,
+        .ll-button-secondary)):not(:is(.ui-selectonebutton, .ui-selectmanybutton) > *):is(.ui-state-hover, :enabled:hover, :enabled:focus, .ui-state-active) {
+    background: #7f2626;
+    border-color: #7f2626;
+    color: var(--primary-color-text);
+}
+
+body .ui-button.ui-state-focus,
+body .ui-button:focus-visible {
+    box-shadow: var(--focus-ring);
+}
+
+body .ui-button.ui-button-success,
+body .ui-button.ll-button-secondary {
+    background: var(--ll-green);
+    border-color: var(--ll-green);
+    color: #ffffff;
+}
+
+body .ui-button.ui-button-success:is(.ui-state-hover, :enabled:hover, :enabled:focus, .ui-state-active),
+body .ui-button.ll-button-secondary:is(.ui-state-hover, :enabled:hover, :enabled:focus, .ui-state-active) {
+    background: #3f6135;
+    border-color: #3f6135;
+    color: #ffffff;
+}
+
+body .ui-selectonebutton > .ui-button.ui-state-active,
+body .ui-selectmanybutton > .ui-button.ui-state-active,
+body .ui-selectonebutton > .ui-button.ui-state-active:not(.ui-state-disabled):hover,
+body .ui-selectmanybutton > .ui-button.ui-state-active:not(.ui-state-disabled):hover {
+    background: var(--ll-red);
+    border-color: var(--ll-red);
+    color: #ffffff;
+}
+
+.ll-countdown {
+    color: var(--ll-gold);
+    font-weight: bold;
+}
+
+/* The board stays cream in dark mode. */
+.ll-board {
+    background: var(--ll-cream);
+    color: var(--ll-ink);
+}
+
+/* ---------------------------------------------------------------- game page (game.xhtml) */
+
+/* Upright: players on top, then the board, then status, cash, actions and notices (spec §4.2). */
+.ll-game {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+        "players"
+        "board"
+        "side";
+    gap: .5rem;
+    min-height: 100dvh;
+    box-sizing: border-box;
+}
+
+.ll-players { grid-area: players; }
+.ll-board { grid-area: board; }
+.ll-side { grid-area: side; min-width: 0; }
+
+.ll-players {
+    display: flex;
+    flex-direction: row;
+    gap: .25rem;
+    overflow-x: auto;
+    padding: .25rem;
+}
+
+.ll-board {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    position: relative;
+    overflow: hidden;
+}
+
+/* The SVG board (js/board.js). Pinch and pan are handled in script; see applyViewBox for touch-action. */
+.ll-board-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: pan-x pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.ll-board-svg .ll-pawns,
+.ll-board-svg .ll-dice {
+    pointer-events: none;
+}
+
+.ll-board-svg .ll-space {
+    cursor: pointer;
+}
+
+.ll-board-svg .ll-token {
+    transition: transform 120ms ease-out;
+}
+
+/* Trade, Mortgage and Build dim every space but the ones that count, which glow harvest gold. */
+.ll-board-svg .ll-space-off > .ll-shade {
+    fill-opacity: .5;
+}
+
+.ll-board-svg .ll-space-on > .ll-glow {
+    visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ll-board-svg .ll-token {
+        transition: none;
+    }
+}
+
+/* Sideways: players down the left, the board in the middle, everything else on the right. */
+@media (orientation: landscape) {
+    .ll-game {
+        grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr) minmax(12rem, 20rem);
+        grid-template-areas: "players board side";
+        align-items: start;
+    }
+
+    .ll-players {
+        flex-direction: column;
+        overflow-x: visible;
+        overflow-y: auto;
+        max-height: 100dvh;
+    }
+
+    .ll-board {
+        width: min(100%, 100dvh);
+        justify-self: center;
+    }
+
+    .ll-side {
+        max-height: 100dvh;
+        overflow-y: auto;
+    }
+}
+
+.ll-player {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+    min-height: 44px;
+    padding: 0 .5rem;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    white-space: nowrap;
+}
+
+/* The current turn gets a barn-red outline. */
+.ll-player-current {
+    border-color: var(--ll-red);
+}
+
+.ll-player-bankrupt {
+    opacity: .55;
+}
+
+.ll-player-tag {
+    font-size: .8rem;
+    opacity: .7;
+    font-style: italic;
+}
+
+.ll-status-you {
+    color: var(--ll-green);
+}
+
+.ll-connection {
+    background: var(--ll-gold);
+    color: var(--ll-ink);
+    padding: .5rem;
+    border-radius: 6px;
+    text-align: center;
+}
+
+.ll-connection[hidden] {
+    display: none;
+}
+
+.ll-button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 1rem;
+    cursor: pointer;
+}
+
+.ll-button.ui-state-disabled {
+    cursor: default;
+}
+
+/* Call rent stands out: big and barn red, with a gold ring. */
+body .ui-button.ll-call-rent {
+    font-size: 1.15rem;
+    font-weight: bold;
+    background: var(--ll-red);
+    border-color: var(--ll-red);
+    box-shadow: 0 0 0 3px var(--ll-gold);
+    flex-basis: 100%;
+}
+
+.ll-icon-button {
+    padding: 0;
+}
+
+/* Host settings menu (spec §4.5): finger-sized items. */
+.ll-settings-menu .ui-menuitem-link {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+}
+
+/* A bankrupt player watching (spec §7.4), and the Leave links. */
+.ll-watching {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    font-size: 1.1rem;
+}
+
+.ll-leave {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 1rem;
+    color: var(--ll-red);
+    font-weight: bold;
+}
+
+.ll-remove-list .ll-pawn {
+    margin-right: .35rem;
+    vertical-align: middle;
+}
+
+.ll-results-buttons {
+    margin-top: 1rem;
+    justify-content: flex-end;
+}
+
+.ll-notices {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: .9rem;
+}
+
+.ll-notice {
+    padding: .25rem 0;
+    border-bottom: 1px solid rgba(127, 127, 127, .2);
+}
+
+.ll-notice:first-child {
+    font-weight: bold;
+}
+
+.ll-dlg-text {
+    font-size: 1.1rem;
+    margin-top: 0;
+}
+
+.ll-dlg-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+
+.ll-card-face {
+    background: var(--ll-cream);
+    color: var(--ll-ink);
+    border-radius: 6px;
+    padding: 1rem;
+    margin-bottom: .75rem;
+}
+
+.ll-card-deck {
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--ll-red);
+}
+
+.ll-results {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.ll-results th,
+.ll-results td {
+    padding: .4rem;
+    text-align: left;
+}
+
+.ll-results .ll-num {
+    text-align: right;
+}
+
+.ll-results-player {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+}
+
+.ll-winner {
+    font-weight: bold;
+    color: var(--ll-green);
+}
+
+/* Mortgage, Build and Sell screens (js/screens.js) take the action bar's place while they are open. */
+.ll-actions[hidden],
+.ll-screen[hidden] {
+    display: none !important;
+}
+
+.ll-screen-title {
+    font-weight: bold;
+    margin: 0;
+}
+
+.ll-screen-note {
+    margin: 0;
+    color: var(--ll-red);
+    font-weight: bold;
+}
+
+.ll-screen-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-top: .5rem;
+}
+
+/* ---------------------------------------------------------------- Trade (js/screens.js, spec §5.4, §4.3) */
+
+/* Picking a partner: the players who can trade brighten, the rest dim. */
+.ll-players-picking .ll-player:not(.ll-player-lit) {
+    opacity: .4;
+}
+
+.ll-players-picking .ll-player-lit {
+    border-color: var(--ll-gold);
+    box-shadow: 0 0 0 2px var(--ll-gold);
+    cursor: pointer;
+}
+
+.ll-trade-sides {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: .75rem;
+}
+
+.ll-trade-side {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    min-width: 0;
+}
+
+.ll-trade-name {
+    font-weight: bold;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ll-trade-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35rem;
+    align-content: flex-start;
+}
+
+.ll-trade-none {
+    margin: 0;
+    opacity: .7;
+    font-style: italic;
+}
+
+/* A property icon: a small cream card with the colour band and a short name. */
+.ll-deed {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    width: 4.75rem;
+    min-height: 44px;
+    padding: 0 0 .2rem;
+    border: 2px solid var(--ll-ink);
+    border-radius: 4px;
+    background: var(--ll-cream);
+    color: var(--ll-ink);
+    font: inherit;
+    font-size: .75rem;
+    cursor: pointer;
+    overflow: hidden;
+}
+
+.ll-deed-band {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: .8rem;
+    border-bottom: 1px solid var(--ll-ink);
+}
+
+.ll-deed-name {
+    padding: .15rem .2rem 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+}
+
+.ll-deed-houses {
+    display: flex;
+    justify-content: center;
+    gap: 2px;
+    padding-top: .15rem;
+}
+
+.ll-mark-house,
+.ll-mark-hotel {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    background: var(--ll-green);
+    border: 1px solid var(--ll-ink);
+}
+
+.ll-mark-hotel {
+    width: 14px;
+    background: var(--ll-red);
+}
+
+/* Mortgaged properties are shaded. */
+.ll-deed-mortgaged {
+    background: repeating-linear-gradient(135deg, var(--ll-cream) 0 5px, #d8cdb4 5px 10px);
+}
+
+.ll-deed-tag {
+    font-size: .65rem;
+    font-style: italic;
+}
+
+/* In the offer: a harvest-gold ring. */
+.ll-deed[aria-pressed="true"] {
+    border-color: var(--ll-gold);
+    box-shadow: 0 0 0 3px var(--ll-gold);
+}
+
+/* Can't be traded (a street in its group has buildings): greyed out. */
+.ll-deed-off {
+    opacity: .4;
+    filter: grayscale(1);
+    cursor: default;
+}
+
+.ll-trade-cash-row {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+.ll-trade-cash {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    box-sizing: border-box;
+}

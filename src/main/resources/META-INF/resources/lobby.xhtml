@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:h="jakarta.faces.html"
+      xmlns:f="jakarta.faces.core"
+      xmlns:ui="jakarta.faces.facelets"
+      xmlns:p="http://primefaces.org/ui">
+<ui:composition template="/WEB-INF/templates/main.xhtml">
+    <ui:define name="title">Lobby - Lanco Landlords</ui:define>
+    <ui:define name="metadata">
+        <f:metadata><f:viewParam name="code" value="#{lobbyBean.code}"/>
+        <f:event type="preRenderView" listener="#{lobbyBean.enter}"/></f:metadata>
+    </ui:define>
+    <ui:define name="content">
+        <div class="p-3 mx-auto" style="max-width: 32rem">
+            <h:form id="lobbyForm">
+                <p:messages id="msgs" closable="true"/>
+                <div class="text-center mb-4">
+                    <div class="text-600">Invite code</div>
+                    <div class="text-6xl font-bold" style="letter-spacing: .15em">#{lobbyBean.code}</div>
+                    <p:commandButton type="button" value="Copy code" icon="pi pi-copy" styleClass="mt-2"
+                                     onclick="navigator.clipboard &amp;&amp; navigator.clipboard.writeText('#{lobbyBean.code}')"/>
+                </div>
+                <p:outputPanel id="players" styleClass="card surface-card shadow-2 border-round p-3">
+                    <ui:repeat value="#{lobbyBean.players}" var="s">
+                        <div class="flex align-items-center gap-2 py-2">
+                            <h:outputText value="#{lobbyBean.icon(s)}" escape="false"/>
+                            <span class="flex-grow-1 text-xl">#{s.nickname}
+                                <h:outputText value=" (host)" rendered="#{s.host}"/></span>
+                            <p:commandButton icon="pi pi-times" title="Remove #{s.nickname}"
+                                             rendered="#{lobbyBean.host and not s.host}"
+                                             action="#{lobbyBean.remove(s.id.value)}"
+                                             update="players msgs"/>
+                        </div>
+                    </ui:repeat>
+                    <p:commandButton id="start" value="Start" styleClass="w-full mt-3" rendered="#{lobbyBean.host}"
+                                     disabled="#{not lobbyBean.canStart}" action="#{lobbyBean.start}"
+                                     update="players msgs"/>
+                    <ui:fragment rendered="#{not lobbyBean.host}">
+                        <div class="text-600 mt-3">Waiting for the host to start the game.</div>
+                    </ui:fragment>
+                </p:outputPanel>
+                <p:poll id="poll" interval="2" listener="#{lobbyBean.refresh}" update="players"/>
+            </h:form>
+        </div>
+    </ui:define>
+</ui:composition>
+</html>

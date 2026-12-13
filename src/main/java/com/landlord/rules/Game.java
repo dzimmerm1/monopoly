@@ -31,6 +31,8 @@ public final class Game {
     private PlayerId host;
     private int currentIndex;
     private Phase turnPhase = Phase.AWAITING_ROLL;
+    /** Final standings, set when the game ends. */
+    private List<Result> finalResults;
     private int bankHouses = Rules.BANK_HOUSES;
     private int bankHotels = Rules.BANK_HOTELS;
     private int[] lastRoll = {0, 0};
@@ -86,6 +88,7 @@ public final class Game {
         out = new ArrayList<>();
         switch (command) {
             case Command.Roll r -> roll(who, now);
+            case Command.Touch t -> requireCurrent(who);
             case Command.EndTurn e -> endTurn(who, now);
             case Command.Buy b -> buy(who);
             case Command.Pass p -> pass(who);
@@ -120,7 +123,8 @@ public final class Game {
             case Command.RemovePlayer r -> hostRemove(who, r.player(), now);
             case Command.EndGameEarly e -> endEarly(who);
         }
-        afterAccepted(who, now);
+        cancelUnfundedTrade(now);
+        afterAccepted(who, command instanceof Command.Touch, now);
         return new Outcome(out);
     }
 
@@ -143,6 +147,7 @@ public final class Game {
             if (phase() != Phase.GAME_OVER && !timerPaused() && now.isAfter(turnDeadline)) {
                 passTurnFor(true, now);
             }
+            cancelUnfundedTrade(now);
         }
         return new Outcome(out);
     }
@@ -393,6 +398,7 @@ public final class Game {
     }
 
     void endGame(List<Result> results) {
+        finalResults = List.copyOf(results);
         turnPhase = Phase.GAME_OVER;
         trade = null;
         debt = null;
@@ -402,9 +408,10 @@ public final class Game {
         out.add(new Event.GameOver(results));
     }
 
-    private void afterAccepted(Player who, Instant now) {
+    /** A Touch counts as a move for the turn timer and forfeits, but never extends a payment deadline. */
+    private void afterAccepted(Player who, boolean touch, Instant now) {
         who.setConsecutiveForfeits(0);
-        if (debt != null && debt.debtor().equals(who.id())) {
+        if (!touch && debt != null && debt.debtor().equals(who.id())) {
             debt = debt.withDeadline(now.plusSeconds(Rules.DEBT_SECONDS));
         }
         if (who == current() && phase() != Phase.GAME_OVER && !timerPaused()) {
@@ -540,8 +547,9 @@ public final class Game {
             int diceTotal = lastRoll[0] + lastRoll[1];
             rentWindow = new RentWindow(deed.owner(), who.id(), space.index(), diceTotal,
                     RentCalculator.rent(board, deeds, space.index(), diceTotal));
+            // The owner's 5 seconds start once the dice and walk animation is over on every phone.
             Instant from = landedAt != null ? landedAt : now;
-            rollAllowedAt = from.plusSeconds(Rules.ROLL_COUNTDOWN_SECONDS);
+            rollAllowedAt = from.plusSeconds(Rules.ANIMATION_ALLOWANCE_SECONDS + Rules.ROLL_COUNTDOWN_SECONDS);
         }
     }
 
@@ -946,6 +954,9 @@ public final class Game {
         Player trader = player(t.trader());
         Player partner = player(t.partner());
         Terms terms = t.terms();
+        if (cancelUnfundedTrade(now)) {
+            return; // only reachable if the offerer's cash changed outside a command or tick
+        }
         String problem = tradeProblem(t, who);
         if (problem != null) {
             throw new RejectedException(problem);
@@ -977,7 +988,32 @@ public final class Game {
 
     public Optional<TradeOffer> trade() { return Optional.ofNullable(trade); }
 
-    /** Why the deal can't go through now, worded for the accepter, or null if it can. */
+    /**
+     * Ruling R11: an offer stands only while the side that made it (trader or counterer, whoever is not
+     * awaiting) can still pay the cash it offers. Otherwise the trade closes as {@link Event.TradeCancelled},
+     * which names no cause, so the answering side never learns the other is short (spec §4.4, §5.4). The
+     * answering side may be short: that only blocks their own Accept. Returns true if it cancelled.
+     */
+    private boolean cancelUnfundedTrade(Instant now) {
+        if (trade == null) {
+            return false;
+        }
+        TradeOffer t = trade;
+        boolean traderOffered = !t.awaiting().equals(t.trader());
+        Player offerer = player(traderOffered ? t.trader() : t.partner());
+        int offered = traderOffered ? t.terms().giveCash() : t.terms().getCash();
+        if (offerer.cash() >= offered) {
+            return false;
+        }
+        closeTrade(now);
+        out.add(new Event.TradeCancelled(t.trader(), t.partner()));
+        return true;
+    }
+
+    /**
+     * Why the deal can't go through now, worded for the accepter, or null if it can. It looks only at public
+     * state and the accepter's own cash: the other side's cash is covered by {@link #cancelUnfundedTrade}.
+     */
     private String tradeProblem(TradeOffer t, Player accepter) {
         Player trader = player(t.trader());
         Player partner = player(t.partner());
@@ -988,13 +1024,8 @@ public final class Game {
             return "the deal is no longer possible: " + e.getMessage();
         }
         boolean accepterIsTrader = accepter == trader;
-        Player other = accepterIsTrader ? partner : trader;
         int accepterGives = accepterIsTrader ? terms.giveCash() : terms.getCash();
         int accepterGets = accepterIsTrader ? terms.getCash() : terms.giveCash();
-        int otherGives = accepterIsTrader ? terms.getCash() : terms.giveCash();
-        if (other.cash() < otherGives) {
-            return "the deal is no longer possible";
-        }
         int fees = 0;
         for (Integer space : accepterIsTrader ? terms.getSpaces() : terms.giveSpaces()) {
             if (deeds.get(space).mortgaged()) {
@@ -1123,6 +1154,9 @@ public final class Game {
         java.util.Set<Integer> tradeable = new java.util.TreeSet<>();
         if (canTrade) {
             players.stream().filter(o -> o.isActive() && o != me).forEach(o -> partners.add(o.id()));
+        }
+        // The one answering an open trade may counter it, so their phone needs the tradeable spaces too.
+        if (canTrade || (trade != null && trade.awaiting().equals(id))) {
             deeds.forEach((space, d) -> {
                 if (player(d.owner()).isActive()
                         && !Buildings.groupHasBuildings(board, deeds, board.space(space).group())) {
@@ -1373,6 +1407,9 @@ public final class Game {
     public int bankHotels() { return bankHotels; }
 
     public Instant turnDeadline() { return turnDeadline; }
+
+    /** The final standings, or null until the game is over. */
+    public List<Result> results() { return finalResults; }
 
     public Optional<Instant> rollAllowedAt() { return Optional.ofNullable(rollAllowedAt); }
 
