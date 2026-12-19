@@ -16,6 +16,8 @@
         <div id="ll-game" class="ll-game" data-code="#{lobbyBean.code}">
             <div id="ll-players" class="ll-players" aria-label="Players"></div>
             <div id="ll-board" class="ll-board"></div>
+            <!-- Shown on every phone while the host has paused the game (js/ll-client.js). -->
+            <div id="ll-paused" class="ll-paused" role="status" hidden="hidden">Paused by the host</div>
             <div class="ll-side flex flex-column gap-2 p-2">
                 <div id="ll-connection" class="ll-connection" role="status" hidden="hidden">Reconnecting…</div>
                 <div class="flex align-items-center gap-2">
@@ -93,9 +95,14 @@
         </p:dialog>
 
         <!-- Host settings (spec §4.5): the gear in #ll-settings, drawn by js/ll-client.js for the host only, opens
-             this menu. The script greys out what view.legal doesn't allow, and asks before each one. -->
+             this menu. The script greys out what view.legal doesn't allow and shows only one of Pause and Resume.
+             End, Skip and Remove ask first. -->
         <p:menu widgetVar="settingsMenu" overlay="true" trigger="@(#ll-settings)" my="right top" at="right bottom"
                 styleClass="ll-settings-menu">
+            <p:menuitem value="Pause game" icon="pi pi-pause" styleClass="ll-menu-pause"
+                        onclick="window.LLSettings &amp;&amp; LLSettings('pauseGame'); return false;"/>
+            <p:menuitem value="Resume game" icon="pi pi-play" styleClass="ll-menu-resume"
+                        onclick="window.LLSettings &amp;&amp; LLSettings('resumeGame'); return false;"/>
             <p:menuitem value="End game" icon="pi pi-flag" styleClass="ll-menu-end"
                         onclick="window.LLSettings &amp;&amp; LLSettings('endGame'); return false;"/>
             <p:menuitem value="Skip turn" icon="pi pi-forward" styleClass="ll-menu-skip"

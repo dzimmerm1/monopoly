@@ -2,6 +2,8 @@
 // Plain ES module, no framework. Every redraw starts from the latest view (spec §9.4); buttons come only
 // from view.legal, because the server decides what is allowed.
 
+import { pawnColor, PAWN_OUTLINE } from './pawn-colors.js';
+
 const BACKOFF_SECONDS = [1, 2, 4, 8];
 const MAX_NOTICES = 20;
 const COMING_SOON = 'Coming soon';
@@ -41,6 +43,8 @@ const dismissed = {};
 /** Dialogs this script is hiding right now, so their onHide isn't taken for the player closing them. */
 const hidingByScript = new Set();
 let cardTimer = null;
+/** The other player whose box has its panel open (their properties and jail cards, never cash), or null. */
+let openBox = null;
 
 export const LL = {
     /** The latest view, the static board, and the server clock offset in ms (serverNow - receivedAt). */
@@ -49,6 +53,7 @@ export const LL = {
     connect(code) {
         gameCode = code;
         stopped = false;
+        wirePlayers();
         open();
         if (!ticker) {
             ticker = setInterval(tick, 250);
@@ -289,12 +294,19 @@ function render(view, events) {
     tick();
 }
 
+/**
+ * The player strip (spec §4.3): your own box first, with your cash, properties and jail cards, then the others in
+ * turn order from whoever plays after you. Tapping another player's box opens a panel below it with their properties
+ * and jail cards (never their cash); one panel at a time, and tapping again closes it.
+ */
 function renderPlayers(view) {
     const strip = clear('ll-players');
-    for (const p of view.players) {
-        if (p.status === 'REMOVED') {
-            continue;
-        }
+    const order = boxOrder(view, view.players.filter((p) => p.status !== 'REMOVED'));
+    if (openBox && !order.some((p) => p.id === openBox && p.id !== view.you)) {
+        openBox = null;
+    }
+    for (const p of order) {
+        const mine = p.id === view.you;
         const item = el('div', 'll-player');
         item.dataset.player = p.id;
         if (p.id === view.current && view.phase !== 'GAME_OVER') {
@@ -303,20 +315,90 @@ function renderPlayers(view) {
         if (p.status === 'BANKRUPT') {
             item.classList.add('ll-player-bankrupt');
         }
-        item.append(pawnIcon(p.pawn));
-        const name = el('span', 'll-player-name', p.nickname);
-        item.append(name);
+        const head = el('div', 'll-player-head');
+        head.append(pawnIcon(p.pawn));
+        head.append(el('span', 'll-player-name', mine ? `${p.nickname} (you)` : p.nickname));
         if (p.status === 'BANKRUPT') {
-            item.append(el('span', 'll-player-tag', 'bankrupt'));
+            head.append(el('span', 'll-player-tag', 'bankrupt'));
         } else if (!p.connected) {
-            item.append(el('span', 'll-player-tag', 'away'));
+            head.append(el('span', 'll-player-tag', 'away'));
         }
         const deadline = timerFor(view, p.id);
         if (deadline) {
-            item.append(countdown(deadline));
+            head.append(countdown(deadline));
+        }
+        item.append(head);
+        if (mine) {
+            item.classList.add('ll-player-you');
+            item.append(el('div', 'll-player-cash', `Cash ${money(view.yourCash)}`));
+            item.append(holdings(view, p));
+        } else {
+            const open = openBox === p.id;
+            item.dataset.llToggle = '1';
+            item.setAttribute('role', 'button');
+            item.tabIndex = 0;
+            item.setAttribute('aria-expanded', String(open));
+            item.setAttribute('aria-label', `${p.nickname}: ${open ? 'hide' : 'show'} properties`);
+            item.append(el('span', 'll-player-caret pi ' + (open ? 'pi-chevron-up' : 'pi-chevron-down')));
         }
         strip.append(item);
+        if (!mine && openBox === p.id) {
+            const panel = el('div', 'll-player-panel');
+            panel.append(el('div', 'll-player-panel-title', `${p.nickname}'s properties`));
+            panel.append(holdings(view, p));
+            strip.append(panel);
+        }
     }
+}
+
+/** You first, then everyone else in turn order starting with whoever plays after you. */
+function boxOrder(view, players) {
+    const at = players.findIndex((p) => p.id === view.you);
+    return at < 0 ? players : players.slice(at).concat(players.slice(0, at));
+}
+
+/** A player's properties as small icons (js/screens.js), then their jail cards as keys. Never their cash. */
+function holdings(view, p) {
+    const box = el('div', 'll-player-holdings');
+    const deeds = (view.deeds || []).filter((d) => d.owner === p.id).sort((a, b) => a.space - b.space);
+    const cards = Array.isArray(p.jailCards) ? p.jailCards : [];
+    for (const d of deeds) {
+        box.append(screens ? screens.propertyIcon(d) : el('span', 'll-deed ll-deed-small', spaceName(d.space)));
+    }
+    for (let n = 0; n < cards.length; n++) {
+        box.append(screens ? screens.jailCardIcon() : el('span', 'll-deed ll-deed-small', 'Jail card'));
+    }
+    if (!box.hasChildNodes()) {
+        box.append(el('span', 'll-player-none', 'No properties'));
+    }
+    return box;
+}
+
+/** Taps (and Enter or Space) on another player's box open or close its panel, unless Trade is picking a partner. */
+function wirePlayers() {
+    const strip = byId('ll-players');
+    if (!strip || strip.dataset.llWired) {
+        return;
+    }
+    strip.dataset.llWired = '1';
+    const toggle = (e) => {
+        const item = e.target.closest('.ll-player[data-ll-toggle]');
+        if (!item || strip.classList.contains('ll-players-picking')) {
+            return;
+        }
+        e.preventDefault();
+        openBox = openBox === item.dataset.player ? null : item.dataset.player;
+        if (LL.state.view) {
+            renderPlayers(LL.state.view);
+            strip.querySelector(`.ll-player[data-player="${CSS.escape(item.dataset.player)}"]`)?.focus();
+        }
+    };
+    strip.addEventListener('click', toggle);
+    strip.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            toggle(e);
+        }
+    });
 }
 
 /** The running timer to show next to a player: the debt timer for a debtor, the turn timer for the current one. */
@@ -339,8 +421,13 @@ function timerFor(view, playerId) {
 function renderStatus(view) {
     const status = byId('ll-status');
     status.classList.remove('ll-status-you');
+    const paused = isPaused(view);
+    byId('ll-paused').hidden = !paused;
+    byId('ll-game').classList.toggle('ll-game-paused', paused);
     if (view.phase === 'GAME_OVER') {
         status.textContent = 'Game over';
+    } else if (paused) {
+        status.textContent = 'Paused by the host';
     } else if (view.phase === 'TRADE_OPEN' && view.trade) {
         const t = view.trade;
         if (t.awaiting === view.you) {
@@ -406,6 +493,13 @@ function actionItems(view) {
         items.push(['watching', watching]);
         return items;
     }
+    // While paused nothing can be done but the host resuming (or ending, from the settings menu).
+    if (isPaused(view)) {
+        if (legal.canResume) {
+            items.push(['resume', () => button('Resume game', () => LL.send('resumeGame'))]);
+        }
+        return items;
+    }
     if (view.yourRentWindow) {
         items.push(['callRent', callRentButton]);
     }
@@ -447,7 +541,7 @@ function callRentButton() {
  */
 function showCallRentNow(view) {
     const bar = byId('ll-actions');
-    if (!view || !view.yourRentWindow || !bar || bar.querySelector('[data-ll-key="callRent"]')) {
+    if (!view || !view.yourRentWindow || isPaused(view) || !bar || bar.querySelector('[data-ll-key="callRent"]')) {
         return;
     }
     const b = callRentButton();
@@ -491,6 +585,8 @@ function renderNotices(view) {
 
 /** The settings menu's items (game.xhtml), each greyed out unless view.legal allows it. */
 const SETTINGS_ITEMS = [
+    { cls: 'll-menu-pause', allowed: (legal) => legal.canPause, hideWhenOff: true },
+    { cls: 'll-menu-resume', allowed: (legal) => legal.canResume, hideWhenOff: true },
     { cls: 'll-menu-end', allowed: (legal) => legal.canEndGame },
     { cls: 'll-menu-skip', allowed: (legal) => legal.canSkipTurn },
     { cls: 'll-menu-remove', allowed: (legal) => nonEmpty(legal.removable) },
@@ -521,6 +617,12 @@ function renderSettings(view) {
         for (const node of document.querySelectorAll('.' + item.cls)) {
             node.classList.toggle('ui-state-disabled', off);
             node.setAttribute('aria-disabled', String(off));
+            if (item.hideWhenOff) {
+                // Pause and Resume take turns in the menu: only the one that applies shows.
+                const row = node.closest('li') || node;
+                row.hidden = off;
+                row.style.display = off ? 'none' : '';
+            }
         }
     }
 }
@@ -533,7 +635,11 @@ window.LLSettings = (choice) => {
         return;
     }
     const legal = view.legal || {};
-    if (choice === 'endGame' && legal.canEndGame) {
+    if (choice === 'pauseGame' && legal.canPause) {
+        LL.send('pauseGame');
+    } else if (choice === 'resumeGame' && legal.canResume) {
+        LL.send('resumeGame');
+    } else if (choice === 'endGame' && legal.canEndGame) {
         askFirst("End the game now and show everyone's totals?", 'End game', () => LL.send('endGame'));
     } else if (choice === 'skipTurn' && legal.canSkipTurn) {
         const who = view.current;
@@ -846,9 +952,12 @@ function showCard(view, e) {
 
 // ------------------------------------------------------------------ countdowns
 
-/** Once every 250 ms: countdown text and the roll button's 5-second hold, all on server time. */
+/**
+ * Once every 250 ms: countdown text and the roll button's 5-second hold, all on server time. While the host has
+ * paused the game every countdown stands still at what was left when it paused.
+ */
 function tick() {
-    const now = LL.now();
+    const now = clockNow();
     for (const node of document.querySelectorAll('[data-ll-deadline]')) {
         const left = secondsLeft(node.dataset.llDeadline, now);
         node.textContent = left + 's';
@@ -869,8 +978,18 @@ function secondsLeft(iso, now) {
 function countdown(deadline) {
     const span = el('span', 'll-countdown');
     span.dataset.llDeadline = deadline;
-    span.textContent = secondsLeft(deadline, LL.now()) + 's';
+    span.textContent = secondsLeft(deadline, clockNow()) + 's';
     return span;
+}
+
+/** The moment countdowns count to: server time, or the moment of the pause while the game is paused. */
+function clockNow() {
+    const view = LL.state.view;
+    return isPaused(view) && view.pausedAt ? Date.parse(view.pausedAt) : LL.now();
+}
+
+function isPaused(view) {
+    return Boolean(view && view.paused && view.phase !== 'GAME_OVER');
 }
 
 // ------------------------------------------------------------------ helpers
@@ -969,17 +1088,27 @@ function sorted(list) {
     return Array.isArray(list) ? [...list].sort((a, b) => a - b) : [];
 }
 
+/** The player's pawn in its colour (js/pawn-colors.js), on a small cream disc like the board, outlined in ink. */
 function pawnIcon(pawn) {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('class', 'll-pawn');
-    svg.setAttribute('width', '24');
-    svg.setAttribute('height', '24');
+    svg.setAttribute('width', '28');
+    svg.setAttribute('height', '28');
     svg.setAttribute('viewBox', '0 0 32 32');
     svg.setAttribute('aria-hidden', 'true');
+    const disc = document.createElementNS(ns, 'circle');
+    for (const [k, v] of Object.entries({ cx: 16, cy: 16, r: 15.4, fill: '#F5EFE0', stroke: PAWN_OUTLINE, 'stroke-width': 1 })) {
+        disc.setAttribute(k, String(v));
+    }
     const use = document.createElementNS(ns, 'use');
-    use.setAttribute('href', '/img/pawns.svg#pawn-' + pawn);
-    svg.append(use);
+    for (const [k, v] of Object.entries({
+        href: '/img/pawns.svg#pawn-' + pawn, x: 4, y: 4, width: 24, height: 24, color: pawnColor(pawn),
+        stroke: PAWN_OUTLINE, 'stroke-width': 1.4, 'stroke-linejoin': 'round', 'paint-order': 'stroke',
+    })) {
+        use.setAttribute(k, String(v));
+    }
+    svg.append(disc, use);
     return svg;
 }
 

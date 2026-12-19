@@ -160,6 +160,16 @@ export const Screens = {
         }
     },
 
+    /** A small property icon for the player boxes (spec §4.3), not tappable. deed: {space, buildings, mortgaged}. */
+    propertyIcon(deed) {
+        return deedFace(el('span', 'll-deed ll-deed-small'), deed);
+    },
+
+    /** A small "Get out of jail free" key for the player boxes, not tappable. */
+    jailCardIcon() {
+        return jailCardFace(el('span', 'll-deed ll-deed-small ll-deed-card'));
+    },
+
     /** Fills offerDlg for the player an open trade waits on; Counter calls onCounter (js/ll-client.js). */
     fillOffer(view, onCounter) {
         fillOffer(view, onCounter);
@@ -361,6 +371,9 @@ function markPlayers(lit) {
         if (on) {
             item.setAttribute('role', 'button');
             item.tabIndex = 0;
+        } else if (item.dataset.llToggle) {
+            item.setAttribute('role', 'button'); // the box opens its panel (js/ll-client.js)
+            item.tabIndex = 0;
         } else {
             item.removeAttribute('role');
             item.removeAttribute('tabindex');
@@ -502,11 +515,17 @@ function sideBox(view, playerId, mine) {
     return box;
 }
 
-/** A property icon (spec §4.3): colour band, short name, house marks, shading when mortgaged. */
+/** A property icon in the trade box: tapping puts it in the offer or takes it out. */
 function deedIcon(deed, tradeable, chosen) {
-    const info = spaceInfo(deed.space);
-    const b = el('button', 'll-deed');
+    const b = deedFace(el('button', 'll-deed'), deed);
     b.type = 'button';
+    toggleButton(b, tradeable, chosen, deed.space);
+    return b;
+}
+
+/** Draws a property icon (spec §4.3) into b: colour band, short name, house marks, shading when mortgaged. */
+function deedFace(b, deed) {
+    const info = spaceInfo(deed.space);
     b.title = info.name;
     const style = Board.groupStyle(info.group);
     const band = el('span', 'll-deed-band');
@@ -533,19 +552,22 @@ function deedIcon(deed, tradeable, chosen) {
         b.classList.add('ll-deed-mortgaged');
         b.append(el('span', 'll-deed-tag', 'mortgaged'));
     }
-    toggleButton(b, tradeable, chosen, deed.space);
     return b;
 }
 
 /** A "Get out of jail free" card, shown as a key (spec §4.3); it trades like a property. */
 function jailCardIcon(card, chosen) {
-    const b = el('button', 'll-deed ll-deed-card');
+    const b = jailCardFace(el('button', 'll-deed ll-deed-card'));
     b.type = 'button';
+    toggleButton(b, true, chosen, card);
+    return b;
+}
+
+function jailCardFace(b) {
     b.title = 'Get out of jail free';
     const band = el('span', 'll-deed-band');
     band.append(Board.smallIcon(null));
     b.append(band, el('span', 'll-deed-name', 'Jail card'));
-    toggleButton(b, true, chosen, card);
     return b;
 }
 

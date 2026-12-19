@@ -103,6 +103,8 @@ body .ui-selectmanybutton > .ui-button.ui-state-active:not(.ui-state-disabled):h
 .ll-players {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
     gap: .25rem;
     overflow-x: auto;
     padding: .25rem;
@@ -136,7 +138,7 @@ body .ui-selectmanybutton > .ui-button.ui-state-active:not(.ui-state-disabled):h
 }
 
 .ll-board-svg .ll-token {
-    transition: transform 120ms ease-out;
+    transition: transform 200ms ease-out;
 }
 
 /* Trade, Mortgage and Build dim every space but the ones that count, which glow harvest gold. */
@@ -509,4 +511,137 @@ body .ui-button.ll-call-rent {
     min-width: 0;
     min-height: 44px;
     box-sizing: border-box;
+}
+
+/* ---------------------------------------------------------------- player boxes (js/ll-client.js, spec §4.3) */
+
+.ll-player {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+}
+
+.ll-player-head {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+    min-height: 40px;
+}
+
+.ll-pawn {
+    flex: none;
+}
+
+/* Your own box comes first and takes a row of its own: your cash, properties and jail cards. */
+.ll-player-you {
+    flex: 1 1 100%;
+    white-space: normal;
+    padding-bottom: .35rem;
+    background: rgba(79, 121, 66, .08);
+}
+
+.ll-player-cash {
+    font-weight: bold;
+}
+
+.ll-player-holdings {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    padding-top: .25rem;
+}
+
+.ll-player-none {
+    opacity: .7;
+    font-style: italic;
+    font-size: .85rem;
+}
+
+/* Another player's box opens a panel below it. */
+.ll-player[data-ll-toggle] {
+    cursor: pointer;
+    flex-direction: row;
+    align-items: center;
+    gap: .25rem;
+}
+
+.ll-player[aria-expanded="true"] {
+    background: rgba(217, 162, 27, .18);
+}
+
+.ll-player-caret {
+    font-size: .7rem;
+    opacity: .6;
+}
+
+.ll-player-panel {
+    flex: 1 1 100%;
+    box-sizing: border-box;
+    padding: .35rem .5rem;
+    border: 2px solid var(--ll-gold);
+    border-radius: 6px;
+    background: rgba(217, 162, 27, .08);
+}
+
+.ll-player-panel-title {
+    font-weight: bold;
+    font-size: .9rem;
+}
+
+/* A small property icon: the trade box's card at a size that fits the strip. */
+.ll-deed-small {
+    width: 3.6rem;
+    min-height: 0;
+    border-width: 1px;
+    font-size: .62rem;
+    cursor: default;
+}
+
+.ll-deed-small .ll-small-icon {
+    width: 14px;
+    height: 14px;
+}
+
+.ll-deed-small .ll-deed-tag {
+    font-size: .55rem;
+}
+
+/* ---------------------------------------------------------------- host pause (spec §4.5) */
+
+/* Sits over the board on every phone while the host has paused the game. */
+.ll-paused {
+    grid-area: board;
+    align-self: center;
+    justify-self: center;
+    z-index: 5;
+    padding: .75rem 1.5rem;
+    border: 3px solid var(--ll-gold);
+    border-radius: 10px;
+    background: var(--ll-ink);
+    color: var(--ll-cream);
+    font-size: 1.5rem;
+    font-weight: bold;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .35);
+    pointer-events: none;
+}
+
+.ll-game-paused .ll-board {
+    filter: grayscale(.5) brightness(.85);
+}
+
+.ll-game-paused .ll-countdown {
+    opacity: .6;
+}
+
+/* Sideways the strip is a column: boxes and panels stack instead of wrapping. */
+@media (orientation: landscape) {
+    .ll-players {
+        flex-wrap: nowrap;
+        align-items: stretch;
+    }
+
+    .ll-player-you,
+    .ll-player-panel {
+        flex: none;
+    }
 }
