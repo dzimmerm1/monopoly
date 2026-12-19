@@ -51,6 +51,12 @@ class NoticesTest {
     }
 
     @Test
+    void pausedAndResumed() {
+        assertThat(text(new Event.GamePaused(DEAN))).isEqualTo("The host paused the game.");
+        assertThat(text(new Event.GameResumed(DEAN))).isEqualTo("The host resumed the game.");
+    }
+
+    @Test
     void diceRolled() {
         assertThat(text(new Event.DiceRolled(DEAN, 3, 4))).isEqualTo("Dean rolled a 7.");
         assertThat(text(new Event.DiceRolled(DEAN, 3, 3))).isEqualTo("Dean rolled a 6. Doubles!");

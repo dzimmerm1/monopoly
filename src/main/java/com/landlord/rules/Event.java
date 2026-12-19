@@ -55,6 +55,10 @@ public sealed interface Event {
 
     record HostChanged(PlayerId host) implements Event { }
 
+    record GamePaused(PlayerId host) implements Event { }
+
+    record GameResumed(PlayerId host) implements Event { }
+
     /** {@code creditor} is null when the debt was owed to the bank. */
     record Bankrupt(PlayerId debtor, PlayerId creditor) implements Event { }
 

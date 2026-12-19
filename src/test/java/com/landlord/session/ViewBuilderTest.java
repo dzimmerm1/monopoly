@@ -36,6 +36,7 @@ class ViewBuilderTest {
     private GameSession session;
     private Game game;
     private Set<PlayerId> everyone;
+    private Seat hostSeat;
 
     private void startGame(int players) {
         fx = new SessionFixture();
@@ -46,6 +47,7 @@ class ViewBuilderTest {
             host = host == null ? s : host;
         }
         session.start(host.token(), T0);
+        hostSeat = host;
         game = session.game().orElseThrow();
         everyone = Set.copyOf(game.players().stream().map(p -> p.id()).toList());
     }
@@ -93,6 +95,22 @@ class ViewBuilderTest {
             n++;
         }
         return n;
+    }
+
+    @Test
+    void pausedShowsInEveryView() {
+        startGame(2);
+        assertThat(view(p(1)).paused()).isFalse();
+        assertThat(view(p(1)).pausedAt()).isNull();
+        PlayerId host = game.host();
+        session.command(hostSeat.token(), new Command.PauseGame(), T0.plusSeconds(3));
+        for (PlayerId id : everyone) {
+            PlayerView v = view(id);
+            assertThat(v.paused()).isTrue();
+            assertThat(v.pausedAt()).isEqualTo(T0.plusSeconds(3));
+            assertThat(v.legal().canResume()).isEqualTo(id.equals(host));
+            assertThat(v.legal().canRoll()).isFalse();
+        }
     }
 
     @Test

@@ -80,6 +80,8 @@ public final class Notices {
             case Event.TurnSkipped t -> Optional.of("The host skipped " + name.apply(t.player()) + "'s turn.");
             case Event.PlayerRemoved p -> Optional.of(name.apply(p.player()) + " was removed from the game.");
             case Event.HostChanged h -> Optional.of(name.apply(h.host()) + " is now the host.");
+            case Event.GamePaused p -> Optional.of("The host paused the game.");
+            case Event.GameResumed r -> Optional.of("The host resumed the game.");
             case Event.Bankrupt b -> Optional.of(name.apply(b.debtor()) + " went bankrupt to "
                     + (b.creditor() == null ? "the bank" : name.apply(b.creditor())) + ".");
             case Event.GameOver g -> Optional.of(g.results().isEmpty() ? "Game over."

@@ -443,6 +443,37 @@ class GameSocketTest {
     }
 
     @Test
+    void hostPausesAndResumesForEveryone() {
+        startGame(3);
+        java.time.Instant started = clock.instant();
+        List<PhoneClient> all = phones(3);
+
+        act(all, 1, "{\"type\":\"pauseGame\"}");
+        for (PhoneClient phone : all) {
+            JsonNode view = lastView(phone);
+            assertThat(view.path("paused").asBoolean()).isTrue();
+            assertThat(view.path("recentNotices").get(0).asText()).isEqualTo("The host paused the game.");
+        }
+        assertThat(lastView(all.get(0)).path("legal").path("canResume").asBoolean()).isTrue();
+        assertThat(lastView(all.get(1)).path("legal").path("canResume").asBoolean()).isFalse();
+
+        clock.advance(Duration.ofSeconds(200));
+        ticker.tickAll();
+        assertThat(game().current().id()).isEqualTo(p(1));
+        assertThat(refuse(all, 1, "{\"type\":\"roll\"}")).isEqualTo("the game is paused");
+        assertThat(refuse(all, 2, "{\"type\":\"resumeGame\"}")).isEqualTo("only the host can do that");
+
+        act(all, 1, "{\"type\":\"resumeGame\"}");
+        for (PhoneClient phone : all) {
+            JsonNode view = lastView(phone);
+            assertThat(view.path("paused").asBoolean()).isFalse();
+            assertThat(view.path("recentNotices").get(0).asText()).isEqualTo("The host resumed the game.");
+            assertThat(java.time.Instant.parse(view.path("turnDeadline").asText()))
+                    .isEqualTo(started.plusSeconds(60 + 200));
+        }
+    }
+
+    @Test
     void nonHostSettingsRejected() {
         startGame(3);
         List<PhoneClient> all = phones(3);

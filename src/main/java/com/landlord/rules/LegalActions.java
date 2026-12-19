@@ -17,6 +17,7 @@ public record LegalActions(
         boolean canPayJailFine, boolean canUseJailCard,
         Set<Integer> pendingMortgageDecisions,
         boolean isHost, boolean canSkipTurn, Set<PlayerId> removable, boolean canEndGame,
+        boolean canPause, boolean canResume,
         Instant turnDeadline, Optional<Instant> debtDeadline) {
 
     public LegalActions {
@@ -34,6 +35,6 @@ public record LegalActions(
     public static LegalActions none(Instant turnDeadline) {
         return new LegalActions(false, Optional.empty(), false, false, false, false, false, false, false, false,
                 Set.of(), Set.of(), false, false, Set.of(), Set.of(), Set.of(), Set.of(), false, false, Set.of(),
-                false, false, Set.of(), false, turnDeadline, Optional.empty());
+                false, false, Set.of(), false, false, false, turnDeadline, Optional.empty());
     }
 }

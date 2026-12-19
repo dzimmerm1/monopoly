@@ -57,6 +57,8 @@ public record ClientMessage(String type, Map<String, Integer> houses, Integer sp
             case "skipTurn" -> new Command.SkipTurn();
             case "removePlayer" -> new Command.RemovePlayer(new PlayerId(required(player, "player")));
             case "endGame" -> new Command.EndGameEarly();
+            case "pauseGame" -> new Command.PauseGame();
+            case "resumeGame" -> new Command.ResumeGame();
             default -> throw new IllegalArgumentException("unknown type " + type);
         };
     }

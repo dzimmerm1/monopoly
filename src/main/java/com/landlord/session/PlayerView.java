@@ -16,12 +16,13 @@ import java.util.List;
 /**
  * Everything one phone is told about the game. It carries exactly one cash amount, the viewer's own
  * ({@code yourCash}); the only exception is {@code results} once the game is over (spec §4.4, §10).
+ * {@code pausedAt} is null unless the host has paused the game; phones freeze their countdowns at that moment.
  */
 public record PlayerView(
         long version, String code, Instant serverNow, Phase phase,
         PlayerId you, int yourCash, boolean youAreHost, PlayerId current,
         List<SeatInfo> players, List<DeedInfo> deeds, int bankHouses, int bankHotels,
-        int[] lastRoll, boolean pendingDouble, Instant turnDeadline,
+        int[] lastRoll, boolean pendingDouble, Instant turnDeadline, boolean paused, Instant pausedAt,
         DebtInfo debt, TradeInfo trade, RentWindow yourRentWindow,
         LegalActions legal, List<String> recentNotices, List<Result> results) {
 

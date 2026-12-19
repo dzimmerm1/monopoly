@@ -48,7 +48,7 @@ public final class ViewBuilder {
                 s.version(), s.code(), now, g.phase(),
                 viewer, me == null ? 0 : me.cash(), viewer.equals(host), g.current().id(),
                 seats, deeds, g.bankHouses(), g.bankHotels(),
-                g.lastRoll(), g.pendingDouble(), g.turnDeadline(),
+                g.lastRoll(), g.pendingDouble(), g.turnDeadline(), g.paused(), g.pausedAt().orElse(null),
                 g.debt().map(ViewBuilder::debtInfo).orElse(null),
                 g.trade().map(t -> tradeInfo(t, viewer)).orElse(null),
                 rent, legal, s.recentNotices(),
