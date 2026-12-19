@@ -49,6 +49,8 @@ public final class Game {
     private TradeOffer trade;
     /** Players out of the game, in the order they left. */
     private final List<PlayerId> eliminated = new ArrayList<>();
+    /** When the host paused the game, or null while it runs. */
+    private Instant pausedAt;
 
     /** Events collected while handling the current command or tick. */
     private List<Event> out = new ArrayList<>();
@@ -85,7 +87,20 @@ public final class Game {
         if (phase() == Phase.GAME_OVER) {
             throw new RejectedException("the game is over");
         }
+        if (pausedAt != null && !(command instanceof Command.ResumeGame || command instanceof Command.EndGameEarly)) {
+            throw new RejectedException("the game is paused");
+        }
         out = new ArrayList<>();
+        if (command instanceof Command.PauseGame || command instanceof Command.ResumeGame) {
+            // Neither restarts a timer: pausing stops them all, resuming carries each on from where it stopped.
+            if (command instanceof Command.PauseGame) {
+                pause(who, now);
+            } else {
+                resume(who, now);
+            }
+            who.setConsecutiveForfeits(0);
+            return new Outcome(out);
+        }
         switch (command) {
             case Command.Roll r -> roll(who, now);
             case Command.Touch t -> requireCurrent(who);
@@ -122,6 +137,8 @@ public final class Game {
             case Command.SkipTurn s -> hostSkip(who, now);
             case Command.RemovePlayer r -> hostRemove(who, r.player(), now);
             case Command.EndGameEarly e -> endEarly(who);
+            case Command.PauseGame p -> throw new IllegalStateException("handled above");
+            case Command.ResumeGame r -> throw new IllegalStateException("handled above");
         }
         cancelUnfundedTrade(now);
         afterAccepted(who, command instanceof Command.Touch, now);
@@ -131,7 +148,7 @@ public final class Game {
     /** Handles timeouts. Called by the session layer about once a second. */
     public Outcome tick(Instant now) {
         out = new ArrayList<>();
-        if (phase() != Phase.GAME_OVER) {
+        if (phase() != Phase.GAME_OVER && pausedAt == null) {
             if (trade != null && now.isAfter(trade.deadline())) {
                 PlayerId by = trade.awaiting();
                 closeTrade(now);
@@ -344,6 +361,43 @@ public final class Game {
         removePlayer(target, now);
     }
 
+    private void pause(Player who, Instant now) {
+        requireHost(who);
+        pausedAt = now;
+        out.add(new Event.GamePaused(who.id()));
+    }
+
+    /** Every deadline moves on by the time spent paused, so each timer carries on from where it stopped. */
+    private void resume(Player who, Instant now) {
+        requireHost(who);
+        if (pausedAt == null) {
+            throw new RejectedException("the game isn't paused");
+        }
+        java.time.Duration paused = java.time.Duration.between(pausedAt, now);
+        if (paused.isNegative()) {
+            paused = java.time.Duration.ZERO;
+        }
+        pausedAt = null;
+        turnDeadline = turnDeadline.plus(paused);
+        if (rollAllowedAt != null) {
+            rollAllowedAt = rollAllowedAt.plus(paused);
+        }
+        if (landedAt != null) {
+            landedAt = landedAt.plus(paused);
+        }
+        if (debt != null) {
+            debt = debt.withDeadline(debt.deadline().plus(paused));
+        }
+        if (trade != null) {
+            trade = new TradeOffer(trade.trader(), trade.partner(), trade.terms(), trade.awaiting(),
+                    trade.deadline().plus(paused));
+        }
+        for (Map.Entry<Integer, Instant> e : mortgageDecisions.entrySet()) {
+            e.setValue(e.getValue().plus(paused));
+        }
+        out.add(new Event.GameResumed(who.id()));
+    }
+
     private void endEarly(Player who) {
         requireHost(who);
         List<Result> results = players.stream().filter(Player::isActive)
@@ -400,6 +454,7 @@ public final class Game {
     void endGame(List<Result> results) {
         finalResults = List.copyOf(results);
         turnPhase = Phase.GAME_OVER;
+        pausedAt = null;
         trade = null;
         debt = null;
         queuedDebts.clear();
@@ -1145,6 +1200,14 @@ public final class Game {
         if (me == null || !me.isActive() || phase() == Phase.GAME_OVER) {
             return LegalActions.none(turnDeadline);
         }
+        boolean isHost = id.equals(host);
+        if (pausedAt != null) {
+            return new LegalActions(false, Optional.empty(), false, false, false, false, false, false, false, false,
+                    java.util.Set.of(), java.util.Set.of(), false, false, java.util.Set.of(), java.util.Set.of(),
+                    java.util.Set.of(), java.util.Set.of(), false, false, java.util.Set.of(),
+                    isHost, false, java.util.Set.of(), isHost, false, isHost,
+                    turnDeadline, isOwing(me) ? Optional.of(debt.deadline()) : Optional.empty());
+        }
         boolean canRoll = mayRoll(me);
         Optional<Instant> countdown = canRoll && rollAllowedAt != null && rollAllowedAt.isAfter(now)
                 ? Optional.of(rollAllowedAt) : Optional.empty();
@@ -1183,7 +1246,6 @@ public final class Game {
                 payOffable.add(space);
             }
         }
-        boolean isHost = id.equals(host);
         java.util.Set<PlayerId> removable = new java.util.HashSet<>();
         if (isHost) {
             players.stream().filter(o -> o.isActive() && o != me).forEach(o -> removable.add(o.id()));
@@ -1200,7 +1262,7 @@ public final class Game {
                 jailedBeforeRoll(me) && me.cash() >= Rules.JAIL_FINE,
                 jailedBeforeRoll(me) && !me.jailCards().isEmpty(),
                 debt == null ? pendingMortgageDecisions(id) : java.util.Set.of(),
-                isHost, isHost, removable, isHost,
+                isHost, isHost, removable, isHost, isHost, false,
                 turnDeadline, isOwing(me) ? Optional.of(debt.deadline()) : Optional.empty());
     }
 
@@ -1422,6 +1484,11 @@ public final class Game {
     public Optional<RentWindow> rentWindow() { return Optional.ofNullable(rentWindow); }
 
     public Optional<Debt> debt() { return Optional.ofNullable(debt); }
+
+    public boolean paused() { return pausedAt != null; }
+
+    /** When the host paused the game; empty while it runs. */
+    public Optional<Instant> pausedAt() { return Optional.ofNullable(pausedAt); }
 
     // ------------------------------------------------------------------ test hooks (package-private)
 

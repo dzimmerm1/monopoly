@@ -120,7 +120,7 @@ class LegalActionsTest {
         };
         LegalActions la = check(setup, p(2), at(2));
         assertThat(la.canRoll()).isTrue();
-        assertThat(la.rollAllowedAt()).contains(at(8));
+        assertThat(la.rollAllowedAt()).contains(at(10));
     }
 
     @Test

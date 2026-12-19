@@ -73,7 +73,7 @@ class TradeTest {
         Outcome out = g.tick(at(31));
         assertThat(out.events()).containsExactly(new Event.TradeDeclined(p(2), true));
         assertThat(g.phase()).isEqualTo(Phase.AWAITING_ROLL);
-        assertThat(g.turnDeadline()).isEqualTo(at(61));
+        assertThat(g.turnDeadline()).isEqualTo(at(91));
     }
 
     @Test

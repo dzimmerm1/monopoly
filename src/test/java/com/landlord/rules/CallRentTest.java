@@ -26,7 +26,7 @@ class CallRentTest {
     void windowOpensWithCountdown() {
         Game g = landOnP2Strasburg(2);
         assertThat(g.rentWindow()).hasValue(new RentWindow(p(2), p(1), 9, 9, 8));
-        assertThat(g.rollAllowedAt()).hasValue(T0.plusSeconds(8)); // 3 s animation allowance + 5 s
+        assertThat(g.rollAllowedAt()).hasValue(T0.plusSeconds(10)); // 5 s animation allowance + 5 s
         assertThat(g.phase()).isEqualTo(Phase.AWAITING_END);
     }
 
@@ -54,9 +54,9 @@ class CallRentTest {
     void rollBlockedDuringCountdown() {
         Game g = landOnP2Strasburg(2, 1, 2);
         g.apply(p(1), new Command.EndTurn(), at(1));
-        assertThatThrownBy(() -> g.apply(p(2), new Command.Roll(), at(7)))
+        assertThatThrownBy(() -> g.apply(p(2), new Command.Roll(), at(9)))
                 .isInstanceOf(RejectedException.class).hasMessageContaining("countdown");
-        g.apply(p(2), new Command.Roll(), at(8));
+        g.apply(p(2), new Command.Roll(), at(10));
         assertThat(g.player(p(2)).position()).isEqualTo(3);
     }
 
@@ -64,10 +64,10 @@ class CallRentTest {
     void uncalledRentIsLostOnNextRoll() {
         Game g = landOnP2Strasburg(2, 1, 2);
         g.apply(p(1), new Command.EndTurn(), at(1));
-        g.apply(p(2), new Command.Roll(), at(9));
+        g.apply(p(2), new Command.Roll(), at(11));
         assertThat(g.rentWindow()).isEmpty();
         assertThat(g.player(p(1)).cash()).isEqualTo(1500);
-        assertThatThrownBy(() -> g.apply(p(2), new Command.CallRent(), at(10))).isInstanceOf(RejectedException.class);
+        assertThatThrownBy(() -> g.apply(p(2), new Command.CallRent(), at(12))).isInstanceOf(RejectedException.class);
     }
 
     @Test
@@ -142,7 +142,7 @@ class CallRentTest {
         g.apply(p(1), new Command.PayDebt(), at(7));
         assertThat(g.phase()).isEqualTo(Phase.AWAITING_ROLL);
         assertThat(g.current().id()).isEqualTo(p(2));
-        g.apply(p(2), new Command.Roll(), at(8));
+        g.apply(p(2), new Command.Roll(), at(10));
         assertThat(g.player(p(2)).position()).isEqualTo(3);
     }
 
@@ -151,6 +151,6 @@ class CallRentTest {
         Game g = landOnP2Strasburg(2);
         g.apply(p(2), new Command.CallRent(), at(2));
         g.apply(p(1), new Command.PayDebt(), at(20));
-        assertThat(g.turnDeadline()).isEqualTo(at(50));
+        assertThat(g.turnDeadline()).isEqualTo(at(80));
     }
 }

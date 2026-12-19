@@ -50,7 +50,7 @@ The game follows the traditional property-trading rules and the classic board la
 **Goals (v1)**
 - **2 to 6 players**, each on their own phone, in the browser, upright or sideways.
 - Start a game, join with an invite code, a nickname and a pawn icon. No accounts and no passwords.
-- Turns keep moving: a 30-second turn timer, automatic rent payment, and host settings (§5.7, §6.7, §4.5).
+- Turns keep moving: a 60-second turn timer, automatic rent payment, and host settings (§5.7, §6.7, §4.5).
 - Traditional rules, with the group's house rules (§6): **no auctions**, and **owners must call rent**.
 - Each player's cash is private (§4.4).
 - The server is the referee: phones can't cheat or fall out of sync.
@@ -70,7 +70,7 @@ The game follows the traditional property-trading rules and the classic board la
 1. **Start a game:** enter a nickname, pick a pawn icon, and tap *New game*. That player becomes the **host** and sees a short invite code, e.g. `K7PQX`, without look-alike characters such as 0/O and 1/I.
 2. **Join:** enter the invite code, a nickname and a pawn icon. Nicknames must be unique within a game.
 3. **Pawn icons:** each player picks one of **Duck, Car, Top hat, Battleship, Dog, Wheelbarrow or Penguin**. Each icon can be taken by one player only, and icons already taken show greyed out. The icon is the player's pawn on the board, and it also appears next to their name in the player list and in their player box. The icon artwork is our own.
-4. **Lobby:** everyone sees who has joined and their icons. The host taps *Start* when **2 to 6 players** are in. **[assumed]** Turn order is random.
+4. **Lobby:** everyone sees who has joined and their icons. The host taps *Start* when **2 to 6 players** are in. **[assumed]** Turn order is random. When the game starts everyone sees a notice with the order, e.g. "**Turn order: Sam, Dean, Lena. Sam goes first.**"
 5. **No late joining:** the invite code stops working when the game starts, or once 6 players have joined.
 
 ### 4.2 Game screen
@@ -84,7 +84,7 @@ The game follows the traditional property-trading rules and the classic board la
 - **Notices:** short public messages everyone sees, e.g. "Sam called rent. Dean paid $35." The notices are listed in §8.
 
 ### 4.3 Player box
-Tapping any player's name opens a box showing:
+The player strip starts with **your own box**, then the others in turn order, starting with whoever plays after you. Each player has a fixed pawn colour, used for their pawn on the board and their icon in the strip. Your own box always shows your cash, your properties and your jail cards. Tapping another player's box drops a panel open below it (one at a time; tapping again closes it) showing:
 - their **name**
 - the **properties they own, as icons**: a small card with the color band and a short name. Transit spaces (the routes) get a road-sign icon, and utilities a bulb or tap. Houses and hotels are marked on the icon, and mortgaged properties are shaded.
 - a **"Get out of jail free" card** if they hold one, shown as a **key icon**.
@@ -97,10 +97,11 @@ It **never shows another player's cash**. A player's own box may show their own 
 - All balances are revealed only on the final results screen when the host ends the game early (§7).
 
 ### 4.5 Host settings
-Only the host's screen has a **settings button** (a gear icon). It opens three options, each with a confirmation:
+Only the host's screen has a **settings button** (a gear icon). It opens these options, each with a confirmation (except Pause and Resume):
 - **End game:** ends the game early and shows the final results (§7.1).
 - **Skip turn:** ends the current player's turn right away, handled the same way as a forfeited turn (§5.7). A host skip **doesn't count** toward the two forfeits that remove a player.
 - **Remove player:** the host picks a player, who is removed from the game (§7.5). In the lobby, this simply takes the player off the list and frees their icon. The host can't remove themselves.
+- **Pause game / Resume game:** pausing stops every timer (turn, rent and debt, trade answers, mortgage decisions and the roll countdown) and every phone shows "**Paused by the host**". While paused, no one can act except the host resuming or ending the game. On resume each timer carries on from where it stopped. Everyone sees "**The host paused the game.**" and "**The host resumed the game.**"
 
 **[assumed]** The settings are available at any time, including during other players' turns, a trade, or a rent payment.
 
@@ -114,7 +115,7 @@ Only the host's screen has a **settings button** (a gear icon). It opens three o
 | Secondary | Field green `#4F7942` | Confirmations, the "your turn" banner |
 | Board background | Cream `#F5EFE0` | The board and card faces |
 | Ink | Dark brown `#3B2F2A` | Text on the board |
-| Warning | Harvest gold `#D9A21B` | Countdowns: the 5-second roll timer and the 30-second timers |
+| Warning | Harvest gold `#D9A21B` | Countdowns: the 5-second roll timer, the 60-second turn timer and the 30-second timers |
 
 - **Color groups:** brown, light blue, pink and orange on the first half of the board, then red, yellow, green and dark blue. The shades are tuned so every group is distinct for color-blind players. A group's name is printed on each of its cards, so color is never the only clue.
 - **Mortgaged properties:** greyed out with a diagonal stripe, on every player's board.
@@ -177,8 +178,8 @@ Tapping *Mortgage* **dims the board so the player's own properties stand out**. 
 - Everyone sees a notice: "**Dean built 3 houses on the orange group.**"
 
 ### 5.7 Turn timer and forfeited turns
-- If the player whose turn it is **makes no move for more than 30 seconds**, **their turn is forfeited**.
-- **Any action** restarts the 30 seconds: rolling, buying or passing, opening Trade, Mortgage or Build, tapping a property on those screens, confirming, and so on.
+- If the player whose turn it is **makes no move for more than 60 seconds**, **their turn is forfeited**.
+- **Any action** restarts the 60 seconds: rolling, buying or passing, opening Trade, Mortgage or Build, tapping a property on those screens, confirming, and so on.
 - **[assumed]** The timer pauses while the dice and pawn are animating, during the 5-second rent countdown, and while the player waits for an answer to a trade offer.
 - **When a turn is forfeited:**
   - The game moves on to the next player.
@@ -403,7 +404,7 @@ The base package is **`com.landlord`**, so `…rules` means `com.landlord.rules`
 - **`legalActions(state, playerId)`** tells each phone which buttons to enable and which icons to highlight (buildable streets, sellable streets, mortgageable and payable properties, tradeable icons). The server checks every command again when it arrives.
 
 ### 9.3 Phases
-`Lobby`, `AwaitingRoll`, `RollCountdown` (5 s), `AwaitingBuyDecision`, `RentDue` (called, waiting for payment), `RaisingFunds`, `TradeOpen` (the game waits), `AwaitingEndOrRollAgain`, `GameOver`. The **call-rent window** isn't a phase of its own: it runs alongside the other phases until the next roll. Each waiting phase records a deadline: the 30-second turn timer, the 30-second rent timer or the 30-second trade answer.
+`Lobby`, `AwaitingRoll`, `RollCountdown` (5 s), `AwaitingBuyDecision`, `RentDue` (called, waiting for payment), `RaisingFunds`, `TradeOpen` (the game waits), `AwaitingEndOrRollAgain`, `GameOver`. The **call-rent window** isn't a phase of its own: it runs alongside the other phases until the next roll. Each waiting phase records a deadline: the 60-second turn timer, the 30-second rent timer or the 30-second trade answer.
 
 ### 9.4 Live updates and per-player views
 - Each phone opens `/ws/games/{code}` and authenticates with its seat token.
@@ -438,7 +439,7 @@ The base package is **`com.landlord`**, so `…rules` means `com.landlord.rules`
   - house and hotel icons on the color strips, and shading for mortgaged properties
   - dimming and highlighting for Trade, Mortgage and Build
   - the player strip or column, the current-turn outline, the player boxes with property icons and the key icon
-  - the 5-second countdown on the Roll button, and the 30-second turn and rent countdowns
+  - the 5-second countdown on the Roll button, the 60-second turn countdown and the 30-second rent countdown
 - Tap targets are at least 44 px, which is why the board needs pinch-to-zoom.
 
 ### 9.8 Persistence
@@ -458,7 +459,7 @@ v1 keeps games **in memory**, and a restart ends games in progress. Finished or 
 ## 11. Testing
 | Layer | Tool | What it covers |
 |---|---|---|
-| Rules | JUnit 5 + AssertJ | Every rule in §5–§7, using scripted dice and a controlled clock: rent in all its cases, the call-rent window and losing uncalled rent, the 5-second countdown, buy/pass with no auction, surrendered properties returning to the bank unowned and unmortgaged, even building and selling, hotels and the bank shortage, mortgaging and paying off, the 10% rule on transfers, doubles and three doubles, jail, trades with counters and greyed-out properties, both kinds of bankruptcy, liquidation value, the 30-second turn timer and forfeits, removal after two forfeits in a row and where the assets go, automatic rent payment and the selling and mortgaging order, host skip and remove |
+| Rules | JUnit 5 + AssertJ | Every rule in §5–§7, using scripted dice and a controlled clock: rent in all its cases, the call-rent window and losing uncalled rent, the 5-second countdown, buy/pass with no auction, surrendered properties returning to the bank unowned and unmortgaged, even building and selling, hotels and the bank shortage, mortgaging and paying off, the 10% rule on transfers, doubles and three doubles, jail, trades with counters and greyed-out properties, both kinds of bankruptcy, liquidation value, the 60-second turn timer and forfeits, removal after two forfeits in a row and where the assets go, automatic rent payment and the selling and mortgaging order, host skip and remove |
 | Board data | JUnit | The bundled theme passes the data checks |
 | Session/live | `@QuarkusTest` + WebSocket client | Create, join and start; unique icons; the 6-player limit and no late joining; per-player views; **no other player's cash in any message**; rejections go only to the sender; reconnecting; one lock per game |
 | End to end | Playwright for Java | Several browser windows (one per player) play a short game with seeded dice, plus phone-sized upright and sideways viewports |
@@ -501,6 +502,7 @@ v1 keeps games **in memory**, and a restart ends games in progress. Finished or 
 ## 15. Open questions
 Settled:
 - **2026-12-05:** 2–6 players, the seven pawn icons, no late joining, the 30-second timers, and the host settings.
+- **2026-12-19:** the turn timer is 60 seconds (debt, trade and decision timers stay 30), the host can pause the game, pawns are larger and coloured and walk more slowly, and the turn order is announced at the start.
 - **2026-12-08:**
   - trades only on the player's own turn
   - automatic selling from the cheapest upward

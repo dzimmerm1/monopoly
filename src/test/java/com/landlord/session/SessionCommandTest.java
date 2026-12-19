@@ -143,17 +143,17 @@ class SessionCommandTest {
         Seat cur = currentSeat();
         long before = session.version();
 
-        Update quiet = session.tick(at(30));
+        Update quiet = session.tick(at(60));
         assertThat(quiet.changed()).isFalse();
         assertThat(quiet.events()).isEmpty();
         assertThat(session.version()).isEqualTo(before);
 
-        Update u = session.tick(at(31));
+        Update u = session.tick(at(61));
         assertThat(u.changed()).isTrue();
         assertThat(u.notices()).contains(cur.nickname() + "'s turn was forfeited.");
         assertThat(u.version()).isEqualTo(before + 1);
         assertThat(session.version()).isEqualTo(before + 1);
-        assertThat(session.lastActivity()).isEqualTo(at(31));
+        assertThat(session.lastActivity()).isEqualTo(at(61));
     }
 
     @Test

@@ -58,4 +58,10 @@ public sealed interface Command {
 
     /** Host only: end now and rank everyone by liquidation value. */
     record EndGameEarly() implements Command { }
+
+    /** Host only: stop every timer. While paused only ResumeGame and EndGameEarly are accepted. */
+    record PauseGame() implements Command { }
+
+    /** Host only: every timer carries on from where it stopped. */
+    record ResumeGame() implements Command { }
 }

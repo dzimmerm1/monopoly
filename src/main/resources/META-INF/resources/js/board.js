@@ -2,6 +2,8 @@
 // Plain ES module, no framework. ll-client.js calls mount() once the static board is known, render() with every
 // view it shows, and animate() with each view's events before showing it. Every space is a <g data-space="N">.
 
+import { pawnColor, PAWN_OUTLINE } from './pawn-colors.js';
+
 const NS = 'http://www.w3.org/2000/svg';
 const SPRITE = new URL('../img/pawns.svg', import.meta.url).pathname;
 
@@ -30,30 +32,20 @@ const GROUPS = {
     DARK_BLUE: { color: '#1F3A93', label: 'Dark blue', text: '#fff' },
 };
 
-/** Ownership and token rings, one per pawn, kept apart from the group colours. The pawn icon goes with them. */
-const PAWN_COLORS = {
-    DUCK: '#00897B',
-    CAR: '#7B1FA2',
-    TOP_HAT: '#212121',
-    BATTLESHIP: '#78909C',
-    DOG: '#AFB42B',
-    WHEELBARROW: '#00B8D4',
-    PENGUIN: '#FFFFFF',
-};
-
 const OWNABLE = new Set(['STREET', 'ROUTE', 'UTILITY']);
 const ROLL_MS = 800;
-const STEP_MS = 150;
+const STEP_MS = 300;
 /**
- * The most a view's pawn walks may take together. With the 800 ms dice that keeps a roll's animation near 2 s,
- * well inside the server's 3-second animation allowance (Rules.ANIMATION_ALLOWANCE_SECONDS), so the owner's
+ * The most a view's pawn walks may take together. With the 800 ms dice that caps a roll's animation at 4 s,
+ * inside the server's 5-second animation allowance (Rules.ANIMATION_ALLOWANCE_SECONDS), so the owner's
  * 5 seconds to call rent are never spent watching a long walk; long walks just step faster.
  */
-const WALK_BUDGET_MS = 1200;
+const WALK_BUDGET_MS = 3200;
 const MAX_SCALE = 3;
 const TAP_SLOP_PX = 10;
 const DOUBLE_TAP_MS = 300;
-const TOKEN_R = 13;
+/** Half a lone pawn's size in board units; crowded spaces draw their pawns smaller (see slots). */
+const TOKEN_R = 24;
 
 let svg = null;
 let boardView = null;
@@ -223,32 +215,46 @@ function jailIndex() {
     return jail ? jail.index : 10;
 }
 
-/** Board points for n pawns on space i, fanned so none hides another. */
+/**
+ * Where n pawns sit on space i, and how big each is drawn (board units across). A lone pawn is 2·TOKEN_R; a crowd
+ * shrinks and spreads over the space so each pawn stays in view. Tiles are 82×130 in tile coordinates (colour band
+ * on top), corners 130×130; the jail's cell is its top-right 90×90 and visitors stand on the L around it.
+ */
 function slots(i, inJail, n) {
     const info = boardView.spaces[i];
+    const full = 2 * TOKEN_R;
     let local;
+    let size;
     if (info && info.type === 'JAIL') {
-        local = inJail
-            ? [[60, 28], [86, 28], [112, 28], [60, 60], [86, 60], [112, 60]]
-            : [[20, 18], [20, 46], [20, 74], [20, 104], [52, 104], [80, 104], [108, 104]];
-    } else if (i % 10 === 0) {
-        local = n === 1 ? [[65, 95]] : [[30, 85], [65, 85], [100, 85], [30, 113], [65, 113], [100, 113]];
-    } else if (n === 1) {
-        local = [[41, 82]];
-    } else {
-        const rows = Math.ceil(n / 2);
-        const y0 = 84 - (rows - 1) * 13;
-        local = [];
-        for (let r = 0; r < rows; r++) {
-            local.push([24, y0 + r * 26], [58, y0 + r * 26]);
+        if (inJail) {
+            size = n <= 1 ? 44 : n <= 4 ? 38 : 30;
+            local = n <= 1 ? [[85, 40]]
+                : n <= 4 ? [[64, 26], [106, 26], [64, 62], [106, 62]]
+                    : [[56, 24], [85, 24], [114, 24], [56, 58], [85, 58], [114, 58]];
+        } else {
+            size = n <= 3 ? 36 : 30;
+            local = n <= 3 ? [[20, 110], [20, 72], [58, 110]]
+                : [[17, 113], [17, 81], [49, 113], [17, 49], [81, 113], [113, 113]];
         }
+    } else if (i % 10 === 0) {
+        size = n <= 1 ? full : n === 2 ? 44 : n <= 4 ? 40 : 34;
+        local = n <= 1 ? [[65, 88]]
+            : n === 2 ? [[40, 88], [90, 88]]
+                : n <= 4 ? [[42, 66], [88, 66], [42, 106], [88, 106]]
+                    : [[26, 74], [65, 74], [104, 74], [26, 110], [65, 110], [104, 110]];
+    } else {
+        size = n <= 1 ? full : n === 2 ? 40 : n <= 4 ? 36 : 30;
+        local = n <= 1 ? [[41, 80]]
+            : n === 2 ? [[21, 80], [61, 80]]
+                : n <= 4 ? [[22, 62], [60, 62], [22, 98], [60, 98]]
+                    : [[23, 50], [59, 50], [23, 80], [59, 80], [23, 110], [59, 110]];
     }
-    const out = [];
+    const points = [];
     for (let j = 0; j < n; j++) {
         const [lx, ly] = local[j % local.length];
-        out.push(toBoard(i, lx, ly));
+        points.push(toBoard(i, lx, ly));
     }
-    return out;
+    return { points, size };
 }
 
 // ------------------------------------------------------------------ static drawing
@@ -261,6 +267,9 @@ function defs() {
     pattern.append(node('rect', { width: 10, height: 10, fill: '#9E9E9E', 'fill-opacity': 0.55 }));
     pattern.append(node('rect', { width: 4, height: 10, fill: '#555', 'fill-opacity': 0.6 }));
     d.append(pattern);
+    const shadow = node('filter', { id: 'll-pawn-shadow', x: '-30%', y: '-30%', width: '160%', height: '160%' });
+    shadow.append(node('feDropShadow', { dx: 0, dy: 1.5, stdDeviation: 1.5, 'flood-color': INK, 'flood-opacity': 0.5 }));
+    d.append(shadow);
     return d;
 }
 
@@ -433,7 +442,7 @@ function drawDeed(s, deed, pawnOf, extra = 0) {
     const pawn = pawnOf.get(deed.owner);
     if (pawn) {
         const owner = node('g', { class: 'll-owner', transform: `translate(${SIDE / 2} 121)` });
-        owner.append(node('circle', { r: 8.5, fill: PAWN_COLORS[pawn] || INK, stroke: INK, 'stroke-width': 1 }));
+        owner.append(node('circle', { r: 8.5, fill: pawnColor(pawn), stroke: INK, 'stroke-width': 1 }));
         owner.append(node('circle', { r: 6, fill: '#fff' }));
         owner.append(pawnUse(pawn, -5, -5, 10));
         s.dyn.append(owner);
@@ -475,25 +484,28 @@ function drawPawns(view) {
         }
     }
     for (const group of groups.values()) {
-        const points = slots(group[0].position, group[0].inJail, group.length);
-        group.forEach((p, n) => setToken(token(p.id, p.pawn), points[n]));
+        const { points, size } = slots(group[0].position, group[0].inJail, group.length);
+        group.forEach((p, n) => setToken(token(p.id, p.pawn), points[n], size));
     }
 }
 
+/** A pawn on the board: the icon filled in the player's colour, outlined in ink, with a soft shadow. */
 function token(playerId, pawn) {
     let t = tokens.get(playerId);
     if (!t && pawn) {
         t = node('g', { class: 'll-token', 'data-player': playerId });
-        t.append(node('circle', { r: TOKEN_R, fill: '#fff', stroke: PAWN_COLORS[pawn] || INK, 'stroke-width': 3 }));
-        t.append(node('circle', { r: TOKEN_R + 1.5, fill: 'none', stroke: INK, 'stroke-width': 1 }));
-        t.append(pawnUse(pawn, -10, -10, 20));
+        t.append(node('use', {
+            href: `${SPRITE}#pawn-${pawn}`, x: -TOKEN_R, y: -TOKEN_R, width: 2 * TOKEN_R, height: 2 * TOKEN_R,
+            color: pawnColor(pawn), stroke: PAWN_OUTLINE, 'stroke-width': 1.3, 'stroke-linejoin': 'round',
+            'paint-order': 'stroke', filter: 'url(#ll-pawn-shadow)',
+        }));
         pawnLayer.append(t);
         tokens.set(playerId, t);
     }
     return t;
 }
 
-function setToken(t, point) {
+function setToken(t, point, size = 2 * TOKEN_R) {
     if (!t) {
         return;
     }
@@ -502,7 +514,7 @@ function setToken(t, point) {
         // A new token appears in place rather than sliding in from the corner.
         t.style.transition = 'none';
     }
-    t.style.transform = `translate(${point.x}px, ${point.y}px)`;
+    t.style.transform = `translate(${point.x}px, ${point.y}px) scale(${size / (2 * TOKEN_R)})`;
     if (first) {
         t.getBoundingClientRect();
         t.style.transition = '';
@@ -516,7 +528,8 @@ function moveToken(playerId, index, inJail) {
     const t = token(playerId, seat ? seat.pawn : null);
     if (t) {
         pawnLayer.append(t);
-        setToken(t, slots(index, inJail, 1)[0]);
+        const { points, size } = slots(index, inJail, 1);
+        setToken(t, points[0], size);
     }
 }
 
