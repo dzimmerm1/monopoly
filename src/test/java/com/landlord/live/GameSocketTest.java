@@ -389,7 +389,7 @@ class GameSocketTest {
         List<PhoneClient> all = phones(3);
         long before = session.version();
 
-        clock.advance(Duration.ofSeconds(31));
+        clock.advance(Duration.ofSeconds(61));
         ticker.tickAll();
 
         for (PhoneClient phone : all) {
@@ -476,7 +476,7 @@ class GameSocketTest {
         // Dean, Sam and Lena each forfeit once; Dean's second forfeit in a row removes him.
         for (int i = 0; i < 4; i++) {
             long before = session.version();
-            clock.advance(Duration.ofSeconds(31));
+            clock.advance(Duration.ofSeconds(61));
             ticker.tickAll();
             all.get(1).viewAfter(before);
         }
@@ -587,14 +587,14 @@ class GameSocketTest {
         act(all, 2, "{\"type\":\"payDebt\"}");
         act(all, 2, "{\"type\":\"endTurn\"}");
 
-        // Lena waits out the roll countdown Sam's landing started (3 s animation allowance + 5 s), draws a card,
+        // Lena waits out the roll countdown Sam's landing started (5 s animation allowance + 5 s), draws a card,
         // then her turn is forfeited by the ticker
-        clock.advance(Duration.ofSeconds(9));
+        clock.advance(Duration.ofSeconds(11));
         factory.push(3, 4);
         act(all, 3, "{\"type\":\"roll\"}");
         assertThat(lastView(all.get(0)).path("recentNotices").toString()).contains("Lena drew Market Day");
         long before = session.version();
-        clock.advance(Duration.ofSeconds(40));
+        clock.advance(Duration.ofSeconds(66));
         ticker.tickAll();
         for (PhoneClient phone : all) {
             assertThat(notices(phone.viewAfter(before))).contains("Lena's turn was forfeited.");

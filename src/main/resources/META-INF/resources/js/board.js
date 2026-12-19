@@ -43,13 +43,13 @@ const PAWN_COLORS = {
 
 const OWNABLE = new Set(['STREET', 'ROUTE', 'UTILITY']);
 const ROLL_MS = 800;
-const STEP_MS = 150;
+const STEP_MS = 300;
 /**
- * The most a view's pawn walks may take together. With the 800 ms dice that keeps a roll's animation near 2 s,
- * well inside the server's 3-second animation allowance (Rules.ANIMATION_ALLOWANCE_SECONDS), so the owner's
+ * The most a view's pawn walks may take together. With the 800 ms dice that caps a roll's animation at 4 s,
+ * inside the server's 5-second animation allowance (Rules.ANIMATION_ALLOWANCE_SECONDS), so the owner's
  * 5 seconds to call rent are never spent watching a long walk; long walks just step faster.
  */
-const WALK_BUDGET_MS = 1200;
+const WALK_BUDGET_MS = 3200;
 const MAX_SCALE = 3;
 const TAP_SLOP_PX = 10;
 const DOUBLE_TAP_MS = 300;

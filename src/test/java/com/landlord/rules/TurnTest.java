@@ -18,7 +18,7 @@ class TurnTest {
         });
         assertThat(g.phase()).isEqualTo(Phase.AWAITING_ROLL);
         assertThat(g.current().id()).isEqualTo(p(1));
-        assertThat(g.turnDeadline()).isEqualTo(T0.plusSeconds(30));
+        assertThat(g.turnDeadline()).isEqualTo(T0.plusSeconds(60));
     }
 
     @Test

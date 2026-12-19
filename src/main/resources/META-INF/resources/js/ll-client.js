@@ -12,7 +12,7 @@ const CLOSE_REMOVED = 4403;
 const CLOSE_GAME_GONE = 4404;
 const CLOSE_NOT_STARTED = 4409;
 
-/** Phases in which the current player's 30-second turn timer is running (it pauses otherwise). */
+/** Phases in which the current player's 60-second turn timer is running (it pauses otherwise). */
 const TURN_TIMER_PHASES = new Set(['AWAITING_ROLL', 'AWAITING_BUY', 'AWAITING_END']);
 
 const DECK_NAMES = { MARKET_DAY: 'Market Day', TOWN_HALL: 'Town Hall' };

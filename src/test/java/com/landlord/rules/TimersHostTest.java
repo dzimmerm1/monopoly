@@ -26,23 +26,23 @@ class TimersHostTest {
     @Test
     void touchRestartsTimerAndResetsForfeits() {
         Game g = GameFixture.game(2);
-        g.tick(at(31));                                        // p1 forfeits
-        g.tick(at(62));                                        // p2 forfeits; p1's turn starts, due at +92
+        g.tick(at(61));                                        // p1 forfeits
+        g.tick(at(122));                                       // p2 forfeits; p1's turn starts, due at +182
         assertThat(g.player(p(1)).consecutiveForfeits()).isEqualTo(1);
-        assertThat(g.turnDeadline()).isEqualTo(at(92));
-        assertThatThrownBy(() -> g.apply(p(2), new Command.Touch(), at(70)))
+        assertThat(g.turnDeadline()).isEqualTo(at(182));
+        assertThatThrownBy(() -> g.apply(p(2), new Command.Touch(), at(130)))
                 .isInstanceOf(RejectedException.class);
-        Outcome out = g.apply(p(1), new Command.Touch(), at(82));
+        Outcome out = g.apply(p(1), new Command.Touch(), at(160));
         assertThat(out.events()).isEmpty();
-        assertThat(g.turnDeadline()).isEqualTo(at(112));
+        assertThat(g.turnDeadline()).isEqualTo(at(220));
         assertThat(g.player(p(1)).consecutiveForfeits()).isZero();
     }
 
     @Test
-    void idle30sForfeitsTurn() {
+    void idle60sForfeitsTurn() {
         Game g = GameFixture.game(3);
-        assertThat(g.tick(at(30)).events()).isEmpty();
-        Outcome out = g.tick(at(31));
+        assertThat(g.tick(at(60)).events()).isEmpty();
+        Outcome out = g.tick(at(61));
         assertThat(out.events()).contains(new Event.TurnForfeited(p(1)), new Event.TurnStarted(p(2)));
         assertThat(g.current().id()).isEqualTo(p(2));
         assertThat(g.player(p(1)).consecutiveForfeits()).isEqualTo(1);
@@ -53,7 +53,7 @@ class TimersHostTest {
         Game g = GameFixture.game(2, 1, 2);
         g.apply(p(1), new Command.Roll(), T0);                 // 0 -> 3 Christiana, unowned
         assertThat(g.phase()).isEqualTo(Phase.AWAITING_BUY);
-        Outcome out = g.tick(at(34));
+        Outcome out = g.tick(at(66));
         assertThat(out.events()).contains(new Event.Passed(p(1), 3), new Event.TurnForfeited(p(1)));
         assertThat(g.deed(3)).isEmpty();
         assertThat(g.current().id()).isEqualTo(p(2));
@@ -63,7 +63,7 @@ class TimersHostTest {
     void forfeitInJailKeepsTries() {
         Game g = GameFixture.game(2);
         g.testJail(p(1));
-        g.tick(at(31));
+        g.tick(at(61));
         assertThat(g.player(p(1)).inJail()).isTrue();
         assertThat(g.player(p(1)).jailTries()).isZero();
     }
@@ -71,12 +71,12 @@ class TimersHostTest {
     /** p1 forfeits, p2 plays a normal turn, p1 forfeits again. */
     private Game twoForfeitsByP1(int players) {
         Game g = GameFixture.game(players, 1, 2);
-        g.tick(at(31));                                        // p1 forfeits; p2's deadline is +61
-        g.apply(p(2), new Command.Roll(), at(32));             // p2 -> 3
-        g.apply(p(2), new Command.Pass(), at(33));
-        g.apply(p(2), new Command.EndTurn(), at(34));
+        g.tick(at(61));                                        // p1 forfeits; p2's deadline is +121
+        g.apply(p(2), new Command.Roll(), at(62));             // p2 -> 3
+        g.apply(p(2), new Command.Pass(), at(63));
+        g.apply(p(2), new Command.EndTurn(), at(64));
         if (players == 3) {
-            g.tick(at(65));                                    // p3 forfeits
+            g.tick(at(125));                                  // p3 forfeits
         }
         return g;
     }
@@ -95,12 +95,12 @@ class TimersHostTest {
     @Test
     void actionResetsForfeitCount() {
         Game g = GameFixture.game(2, 1, 2, 1, 2);
-        g.tick(at(31));                                        // p1 forfeits
-        g.tick(at(62));                                        // p2 forfeits
-        g.apply(p(1), new Command.Roll(), at(63));             // p1 acts: count resets
-        g.apply(p(1), new Command.Pass(), at(64));
-        g.apply(p(1), new Command.EndTurn(), at(65));
-        g.tick(at(96));                                        // p2 forfeits again: removed, p1 wins
+        g.tick(at(61));                                        // p1 forfeits
+        g.tick(at(122));                                       // p2 forfeits
+        g.apply(p(1), new Command.Roll(), at(123));            // p1 acts: count resets
+        g.apply(p(1), new Command.Pass(), at(124));
+        g.apply(p(1), new Command.EndTurn(), at(125));
+        g.tick(at(186));                                     // p2 forfeits again: removed, p1 wins
         assertThat(g.player(p(1)).consecutiveForfeits()).isZero();
         assertThat(g.player(p(1)).isActive()).isTrue();
     }
@@ -108,13 +108,13 @@ class TimersHostTest {
     @Test
     void hostSkipDoesNotCount() {
         Game g = GameFixture.game(3);
-        g.tick(at(31));                                        // p1 forfeits, p2's turn
-        Outcome out = g.apply(p(1), new Command.SkipTurn(), at(32));   // host skips p2
+        g.tick(at(61));                                        // p1 forfeits, p2's turn
+        Outcome out = g.apply(p(1), new Command.SkipTurn(), at(62));   // host skips p2
         assertThat(out.events()).contains(new Event.TurnSkipped(p(2)));
         assertThat(g.player(p(2)).consecutiveForfeits()).isZero();
-        g.tick(at(63));                                        // p3 forfeits
-        g.tick(at(94));                                        // p1 forfeits (count 1: the skip was p1 acting)
-        g.tick(at(125));                                       // p2 forfeits once
+        g.tick(at(123));                                       // p3 forfeits
+        g.tick(at(184));                                       // p1 forfeits (count 1: the skip was p1 acting)
+        g.tick(at(245));                                     // p2 forfeits once
         assertThat(g.player(p(2)).isActive()).isTrue();
         assertThat(g.player(p(2)).consecutiveForfeits()).isEqualTo(1);
     }
@@ -217,10 +217,10 @@ class TimersHostTest {
         Game g = GameFixture.game(2);
         g.testOpenDebt(p(1), null, 10, T0);
         g.tick(at(29));
-        g.apply(p(1), new Command.PayDebt(), at(29));          // deadline now +59
+        g.apply(p(1), new Command.PayDebt(), at(29));          // deadline now +89
         Terms t = new Terms(Set.of(), Set.of(), 10, 0, List.of(), List.of());
-        g.apply(p(1), new Command.ProposeTrade(p(2), t), at(58));
-        Outcome out = g.tick(at(70));
+        g.apply(p(1), new Command.ProposeTrade(p(2), t), at(88));
+        Outcome out = g.tick(at(100));
         assertThat(out.events()).doesNotContain(new Event.TurnForfeited(p(1)));
         assertThat(g.current().id()).isEqualTo(p(1));
     }
