@@ -145,6 +145,17 @@ class LobbyTest {
     }
 
     @Test
+    void startAnnouncesTurnOrder() {
+        Seat host = session.join("Sam", Pawn.DUCK, T0);
+        session.join("Dean", Pawn.CAR, T0);
+        session.join("Lena", Pawn.DOG, T0);
+        session.start(host.token(), T0);
+        List<String> names = session.game().orElseThrow().players().stream().map(Player::nickname).toList();
+        String expected = "Turn order: " + String.join(", ", names) + ". " + names.get(0) + " goes first.";
+        assertThat(session.viewFor(new PlayerId("p2"), Set.of(), T0).recentNotices()).containsExactly(expected);
+    }
+
+    @Test
     void startRandomizesOrderAndKeepsHost() {
         Seat host = null;
         for (int i = 1; i <= 6; i++) {

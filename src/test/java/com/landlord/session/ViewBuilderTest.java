@@ -228,7 +228,7 @@ class ViewBuilderTest {
                 .isEqualTo(PlayerStatus.REMOVED);
         assertThat(v.lastRoll()).containsExactly(0, 0);
         assertThat(v.results()).isNull();
-        assertThat(v.recentNotices()).isEmpty();
+        assertThat(v.recentNotices()).singleElement().asString().startsWith("Turn order: ");
     }
 
     @Test

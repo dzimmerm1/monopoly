@@ -122,6 +122,8 @@ public class GameSession {
                     .toList();
             game = Game.start(factory.board(), factory.decks(), players, host,
                     factory.dice(), factory.shuffler(), now);
+            List<String> names = order.stream().map(Seat::nickname).toList();
+            notices.addLast("Turn order: " + String.join(", ", names) + ". " + names.get(0) + " goes first.");
             touch(now);
         } finally {
             lock.unlock();
